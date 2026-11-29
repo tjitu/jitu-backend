@@ -1,56 +1,70 @@
 const {before,after,test}=require('node:test'),assert=require('node:assert/strict');
-const {createGrowthDatabase,fixture,submit,review}=require('./growth-fixture.cjs');
+const {randomUUID}=require('node:crypto');
+const {createGrowthDatabase,fixture,submit,review,confirmed}=require('./growth-fixture.cjs');
 let db,pool;
 before(async()=>{db=await createGrowthDatabase();pool=db.pool;});
 after(async()=>{await db?.cleanup();});
-test('missing campaign defaults to required follow and community without campaign tasks',async()=>{
- const f=await fixture(pool,{campaignUrl:''});const state=await submit(pool,f,{...f.input,checklist:{follow:true,community:true}});
- assert.equal(state.config.items.follow.required,true);assert.equal(state.config.items.community.required,true);
- assert.equal(state.config.items.likeTag.enabled,false);assert.equal(state.config.items.story.enabled,false);
- assert.equal(state.config.community.url,'https://chat.whatsapp.com/GYG22u7at5NCyPHk4XQso2');
- await assert.rejects(review(pool,f,state.verification.id,1,'APPROVE',{checklist:{follow:true}}),/Konfirmasi seluruh/);
- assert.equal((await review(pool,f,state.verification.id,1,'APPROVE',{checklist:{follow:true,community:true}})).status,'APPROVED');
-});
-test('follow cannot be disabled in either mode and Instagram is mandatory even without manual review',async()=>{
- for(const campaignUrl of ['', 'https://www.instagram.com/p/Test/']){
-  const f=await fixture(pool,{campaignUrl,manualVerification:false});
-  await assert.rejects(submit(pool,f,{...f.input,instagramUsername:''}),/username Instagram/);
-  await assert.rejects(submit(pool,f,{...f.input,checklist:{...f.input.checklist,follow:false}}),/persyaratan wajib/);
-  if(!campaignUrl)await assert.rejects(submit(pool,f,{...f.input,checklist:{follow:true,community:false}}),/persyaratan wajib/);
- }
- const f=await fixture(pool);f.config.items.follow={enabled:false,required:false};
- await pool.query('UPDATE "TryOut" SET "growthConfig"=$2::jsonb WHERE id=$1',[f.tryout,JSON.stringify(f.config)]);
- await assert.rejects(submit(pool,f,{...f.input,checklist:{...f.input.checklist,follow:false}}),/persyaratan wajib/);
-});
-test('invalid or missing personal information cannot persist registration or update the profile',async()=>{
+
+test('free registration needs only the Instagram checklist and username (no contact details or community)',async()=>{
  const f=await fixture(pool);
- for(const participantDetails of [undefined,{}, {...f.input.participantDetails,phoneNumber:'abc'}, {...f.input.participantDetails,email:'bad'}, {...f.input.participantDetails,school:''}]){
-  await assert.rejects(submit(pool,f,{...f.input,participantDetails}),/GROWTH_PROFILE/);
- }
- assert.equal((await pool.query('SELECT count(*)::int n FROM "TryoutRegistrationVerification" WHERE "userId"=$1',[f.user])).rows[0].n,0);
- assert.equal((await pool.query('SELECT "phoneNumber" FROM "user" WHERE id=$1',[f.user])).rows[0].phoneNumber,null);
-});
-test('personal data is normalized, snapshotted and audited without changing login email',async()=>{
- const f=await fixture(pool);const state=await submit(pool,f);
- assert.deepEqual(state.verification.contactDetails,{phoneNumber:'+6281234567890',email:'contact@test.invalid',school:'SMA JITU'});
- const user=(await pool.query('SELECT email,"phoneNumber",school FROM "user" WHERE id=$1',[f.user])).rows[0];
- assert.equal(user.email,f.user+'@test.invalid');assert.equal(user.phoneNumber,'+6281234567890');assert.equal(user.school,'SMA JITU');
- const retry=await submit(pool,f,{...f.input,participantDetails:{...f.input.participantDetails,school:'Different school'}});
- assert.equal(retry.verification.contactDetails.school,'SMA JITU');
- const audit=(await pool.query('SELECT after FROM "TryoutVerificationHistory" WHERE "verificationId"=$1',[state.verification.id])).rows[0].after;
- assert.deepEqual(audit.contactDetails,state.verification.contactDetails);
-});
-test('changing the global link updates every tryout and pending outcome, with stale-form protection',async()=>{
- const f=await fixture(pool,{campaignUrl:''}),other=await fixture(pool,{campaignUrl:''});const state=await submit(pool,f);
- const setting=(await pool.query('SELECT version FROM "TryoutGrowthSettings" WHERE id=$1',['global'])).rows[0];
- await pool.query('SELECT growth_settings_update($1,$2,$3)',['https://chat.whatsapp.com/NewGlobalLink',setting.version,'real-admin']);
- for(const current of [f,other]){
-  const latest=(await pool.query('SELECT growth_user_state($1,$2) s',[current.tryout,current.user])).rows[0].s;
-  assert.equal(latest.config.community.url,'https://chat.whatsapp.com/NewGlobalLink');
- }
- await assert.rejects(submit(pool,other),/Link komunitas berubah/);
- const latest=await submit(pool,other,{...other.input,communityVersion:setting.version+1});assert.equal(latest.verification.status,'PENDING_VERIFICATION');
- await assert.rejects(pool.query('SELECT growth_settings_update($1,$2,$3)',['https://example.com/stale',setting.version,'admin']),/GROWTH_CONFLICT/);
- await assert.rejects(pool.query('SELECT growth_settings_update($1,$2,$3)',['javascript:alert(1)',setting.version+1,'admin']),/GROWTH_CONFIG/);
+ // Legacy fields are ignored, never required.
+ const state=await submit(pool,f,{...f.input,participantDetails:undefined});
  assert.equal(state.verification.status,'PENDING_VERIFICATION');
+ assert.equal(state.verification.instagramUsername,'test.user');
+ assert.deepEqual(Object.keys(state.verification.submittedChecklist).sort(),['follow','likeTag','story']);
+ const row=(await pool.query('SELECT "contactDetails" FROM "TryoutRegistrationVerification" WHERE id=$1',[state.verification.id])).rows[0];
+ assert.deepEqual(row.contactDetails,{});
+ assert.equal((await pool.query('SELECT "phoneNumber",school FROM "user" WHERE id=$1',[f.user])).rows[0].school,null);
+});
+
+test('community membership is optional and never required for submission or approval',async()=>{
+ const f=await fixture(pool);
+ const state=await submit(pool,f,{...f.input,checklist:{follow:true,likeTag:true,story:true,community:false}});
+ assert.equal(state.config.items.community,undefined);
+ const approved=await review(pool,f,state.verification.id,state.verification.version,'APPROVE',{checklist:confirmed});
+ assert.equal(approved.status,'APPROVED');
+});
+
+test('missing campaign URL only requires following the account',async()=>{
+ const f=await fixture(pool,{campaignUrl:''});
+ const state=await submit(pool,f,{...f.input,checklist:{follow:true}});
+ assert.equal(state.config.items.likeTag.enabled,false);assert.equal(state.config.items.story.enabled,false);
+ assert.equal(state.config.mentionRequired,false);
+ const approved=await review(pool,f,state.verification.id,state.verification.version,'APPROVE',{checklist:{follow:true}});
+ assert.equal(approved.status,'APPROVED');
+});
+
+test('checklist requirements are configurable per tryout',async()=>{
+ const f=await fixture(pool,{items:{follow:{enabled:true,required:true},likeTag:{enabled:true,required:false},story:{enabled:false,required:false}}});
+ const state=await submit(pool,f,{...f.input,checklist:{follow:true}});
+ assert.equal(state.verification.status,'PENDING_VERIFICATION');
+ const strict=await fixture(pool);
+ await assert.rejects(submit(pool,strict,{...strict.input,checklist:{follow:true,likeTag:true}}),/persyaratan wajib/);
+});
+
+test('username is normalized server-side and validated',async()=>{
+ for(const [raw,expected] of [['@Test.User','test.user'],['  USER_1  ','user_1'],['@@x',null],['has space',null],['bad..dots',null],['trailing.',null],['',null],['a'.repeat(31),null]]){
+  const f=await fixture(pool);
+  if(expected===null) await assert.rejects(submit(pool,f,{...f.input,instagramUsername:raw}),/GROWTH_REQUIREMENTS/);
+  else assert.equal((await submit(pool,f,{...f.input,instagramUsername:raw})).verification.instagramUsername,expected);
+ }
+});
+
+test('community invitation link is per tryout with a shared default fallback',async()=>{
+ const a=await fixture(pool),b=await fixture(pool);
+ await pool.query('INSERT INTO "TryoutLifecycle"("tryoutId",managed,"registrationState","communityUrl") VALUES ($1,false,$2,$3) ON CONFLICT ("tryoutId") DO UPDATE SET "communityUrl"=EXCLUDED."communityUrl"',[a.tryout,'OPEN','https://chat.whatsapp.com/OnlyForA']);
+ const stateA=(await pool.query('SELECT growth_user_state($1,$2) s',[a.tryout,a.user])).rows[0].s;
+ const stateB=(await pool.query('SELECT growth_user_state($1,$2) s',[b.tryout,b.user])).rows[0].s;
+ assert.equal(stateA.config.community.url,'https://chat.whatsapp.com/OnlyForA');
+ assert.equal(stateB.config.community.url,(await pool.query('SELECT growth_community_url() u')).rows[0].u);
+});
+
+test('rejected users can resubmit while registration stays open and never auto-reject on expiry',async()=>{
+ const f=await fixture(pool);const first=await submit(pool,f);
+ const rejected=await review(pool,f,first.verification.id,first.verification.version,'REJECT',{rejectionReasons:['Username Instagram tidak ditemukan.']});
+ assert.equal(rejected.status,'REJECTED');
+ const again=await submit(pool,f,{...f.input,requestKey:randomUUID(),version:rejected.version,configVersion:first.configVersion,instagramUsername:'@fixed.name'});
+ assert.equal(again.verification.status,'PENDING_VERIFICATION');assert.equal(again.verification.instagramUsername,'fixed.name');
+ const history=(await pool.query('SELECT action FROM "TryoutVerificationHistory" WHERE "verificationId"=$1 ORDER BY "createdAt",id',[first.verification.id])).rows.map(r=>r.action);
+ assert.deepEqual(history,['SUBMITTED','REJECT','RESUBMITTED']);
 });

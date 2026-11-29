@@ -15,6 +15,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { ProfileModule } from './modules/profile/profile.module';
 import { ArticlesModule } from './modules/articles/articles.module';
 import { AuthModule as CustomAuthModule } from './modules/auth/auth.module';
+import { LifecycleModule } from './modules/lifecycle/lifecycle.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -36,6 +37,7 @@ import { HealthController } from './health.controller';
     AdminModule,
     ProfileModule,
     ArticlesModule,
+    LifecycleModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

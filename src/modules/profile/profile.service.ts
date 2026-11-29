@@ -1,4 +1,4 @@
-import { areTryoutResultsAvailable } from '../../common/utils/tryout-results.util';
+import { loadResultsAvailability } from '../../common/utils/tryout-results.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma.service';
 import { MidtransService } from '../shop/services/midtrans.service';
@@ -30,6 +30,8 @@ export class ProfileService {
       take: 5,
       include: { tryOut: { select: { title: true, batch: true, scheduledEnd: true } } },
     });
+
+    const released = await loadResultsAvailability(this.prisma, recentAttempts.map((a) => ({ id: a.tryOutId, scheduledEnd: a.tryOut.scheduledEnd })));
 
     // 2. Hitung statistik global (hanya yang FINISHED)
     const stats = await this.prisma.tryOutAttempt.aggregate({
@@ -107,7 +109,7 @@ export class ProfileService {
         totalTryout,
         averageScore: Math.round(stats._avg.totalScore || 0),
         lastScore:
-          recentAttempts.length > 0 && areTryoutResultsAvailable(recentAttempts[0].tryOut.scheduledEnd) ? recentAttempts[0].totalScore : 0,
+          recentAttempts.length > 0 && released.get(recentAttempts[0].tryOutId) ? recentAttempts[0].totalScore : 0,
         streak: user.currentStreak,
       },
       pendingPayment: paymentData,
@@ -115,8 +117,8 @@ export class ProfileService {
         id: attempt.id,
         title: attempt.tryOut.title,
         date: attempt.startedAt,
-        score: attempt.status === 'FINISHED' && areTryoutResultsAvailable(attempt.tryOut.scheduledEnd) ? attempt.totalScore : null,
-        status: attempt.status === 'FINISHED' ? (areTryoutResultsAvailable(attempt.tryOut.scheduledEnd) && attempt.totalScore > 700 ? 'EXCELLENT' : 'COMPLETED') : 'ONGOING',
+        score: attempt.status === 'FINISHED' && released.get(attempt.tryOutId) ? attempt.totalScore : null,
+        status: attempt.status === 'FINISHED' ? (released.get(attempt.tryOutId) && attempt.totalScore > 700 ? 'EXCELLENT' : 'COMPLETED') : 'ONGOING',
       })),
     };
   }

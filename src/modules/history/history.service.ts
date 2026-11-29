@@ -1,4 +1,4 @@
-import { areTryoutResultsAvailable } from '../../common/utils/tryout-results.util';
+import { loadResultsAvailability } from '../../common/utils/tryout-results.util';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma.service';
 import { TryoutHistoryDto } from './dto/history.dto';
@@ -45,6 +45,8 @@ export class HistoryService {
       },
     });
 
+    const released = await loadResultsAvailability(this.prisma, tryouts.map((a) => ({ id: a.tryOut.id, scheduledEnd: a.tryOut.scheduledEnd })));
+
     return tryouts.map((tryout) => {
       const start = new Date(tryout.startedAt);
       const end = tryout.finishedAt ? new Date(tryout.finishedAt) : new Date();
@@ -85,7 +87,7 @@ export class HistoryService {
         id: tryout.tryOut.id,
         title: tryout.tryOut.title,
         date: tryout.finishedAt?.toISOString() ?? new Date().toISOString(),
-        score: areTryoutResultsAvailable(tryout.tryOut.scheduledEnd) ? Math.round(tryout.totalScore) : null,
+        score: released.get(tryout.tryOut.id) ? Math.round(tryout.totalScore) : null,
         maxScore: 1000,
         duration: `${durationMinutes} Menit`,
         questionsAnswered: tryout.answers.length,

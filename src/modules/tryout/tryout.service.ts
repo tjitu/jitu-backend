@@ -1,7 +1,7 @@
 import { loadReviewSolutions } from './review-solutions';
 import { assertGrowthAccess, growthQuery, submitGrowthRegistration, type TryoutRegistrationResult } from './growth-registration';
 import { Prisma } from '../../../generated/prisma/client';
-import { areTryoutResultsAvailable } from '../../common/utils/tryout-results.util';
+import { isFullyFreeTryout, isTryoutResultsAvailable } from '../../common/utils/tryout-results.util';
 import {
   Injectable,
   NotFoundException,
@@ -174,6 +174,18 @@ export class TryoutService {
         const registration = await submitGrowthRegistration(tx, tryoutId, userId, growth);
         if (registration) return registration;
       }
+      // Coin/Premium registration follows the same lifecycle opening as Free registration.
+      const paidMode = mode === 'PREMIUM' && price > 0;
+      let paidMethod: 'COIN' | 'PREMIUM' = 'COIN';
+      let coinSpent = 0;
+      let unlockedNow = false;
+      if (paidMode) {
+        const paying = await tx.user.findUnique({ where: { id: userId }, select: { isPremium: true, premiumExpiresAt: true } });
+        paidMethod = isUserPremiumActive(paying) ? 'PREMIUM' : 'COIN';
+        if (curationStatus === 'PUBLISHED') {
+          await growthQuery(tx, Prisma.sql`SELECT lifecycle_assert_registration_open(${tryoutId},${userId},${paidMethod})`);
+        }
+      }
       let attempt = await tx.tryOutAttempt.findFirst({
         where: { userId, tryOutId: tryoutId },
       });
@@ -214,11 +226,17 @@ export class TryoutService {
             },
           });
           await tx.unlockedSolution.create({ data: { userId, tryOutId: tryoutId } });
+          coinSpent = price;
+          unlockedNow = true;
         }
       }
 
-      if (mode === 'PREMIUM' && price > 0) {
+      if (paidMode) {
         await growthQuery(tx, Prisma.sql`SELECT growth_finalize_paid(${tryoutId},${userId})`);
+        await growthQuery(tx, Prisma.sql`SELECT lifecycle_record_registration(${tryoutId},${userId},${paidMethod},${coinSpent}::integer)`);
+        if (unlockedNow) {
+          await growthQuery(tx, Prisma.sql`SELECT lifecycle_record_entitlement(${tryoutId},${userId},${paidMethod},${coinSpent}::integer)`);
+        }
       }
       return {
         message: mode === 'PREMIUM' && price > 0
@@ -584,7 +602,7 @@ export class TryoutService {
       isUserPremium ||
       (tryout.unlockedSolutions?.length ?? 0) > 0;
 
-    const resultsAvailable = areTryoutResultsAvailable(tryout.scheduledEnd) || Boolean(userId && latestFinishedAttemptId && sandboxUserIds.has(userId));
+    const resultsAvailable = (await isTryoutResultsAvailable(this.prisma, { id: tryout.id, scheduledEnd: tryout.scheduledEnd })) || Boolean(userId && latestFinishedAttemptId && sandboxUserIds.has(userId));
     const showAnswerCounts = hasResultAccess || !resultsAvailable;
     const dto = this.mapTryoutToDto(
       tryout,
@@ -624,95 +642,39 @@ export class TryoutService {
   ): Promise<LeaderboardDto> {
     const tryout = await this.prisma.tryOut.findUnique({
       where: { id: tryoutId },
-      select: { scheduledEnd: true, solutionPrice: true },
+      select: { id: true, scheduledEnd: true },
     });
 
     if (!tryout) {
       throw new NotFoundException('Tryout not found');
     }
 
-    if (tryout.solutionPrice > 0) {
-      const [unlock, user] = await Promise.all([
-        this.prisma.unlockedSolution.findFirst({ where: { userId, tryOutId: tryoutId } }),
-        this.prisma.user.findUnique({
-          where: { id: userId },
-          select: { isPremium: true, premiumExpiresAt: true },
-        }),
-      ]);
-      if (!unlock && !isUserPremiumActive(user)) {
-        throw new ForbiddenException(
-          `Upgrade ${tryout.solutionPrice} coin untuk melihat ranking.`,
-        );
-      }
-    }
-
     if (!tryout.scheduledEnd) {
-      throw new ForbiddenException(
-        'Leaderboard is not available for this tryout.',
-      );
+      throw new ForbiddenException('Leaderboard is not available for this tryout.');
     }
 
-    // The leaderboard itself is only visible after the tryout period has ended.
-    if (new Date() < new Date(tryout.scheduledEnd)) {
-      throw new ForbiddenException('Leaderboard will be available after the tryout ends.');
+    // Final IRT scores and rankings are released together (H+1) for every registration method.
+    if (!(await isTryoutResultsAvailable(this.prisma, { id: tryoutId, scheduledEnd: tryout.scheduledEnd }))) {
+      throw new ForbiddenException('Skor IRT dan peringkat tersedia setelah hasil dirilis.');
     }
 
-    // 1. Get ALL finished attempts to determine the user's rank among everyone (excluding sandbox QA accounts).
-    const [rawFinishedAttempts, sandboxUserIds] = await Promise.all([
-      this.prisma.tryOutAttempt.findMany({
-        where: {
-          tryOutId: tryoutId,
-          status: 'FINISHED',
-        },
-        orderBy: { totalScore: 'desc' },
-        include: { user: { select: { id: true, name: true } } },
-      }),
-      getSandboxUserIdSet(this.prisma),
-    ]);
-
-    const allFinishedAttempts = rawFinishedAttempts.filter(
-      (attempt) => !sandboxUserIds.has(attempt.userId),
-    );
-
-    // 2. Filter for attempts that are eligible for the official leaderboard.
-    const eligibleAttempts = allFinishedAttempts.filter(
-      (attempt) =>
-        attempt.finishedAt &&
-        new Date(attempt.finishedAt) <= new Date(tryout.scheduledEnd!),
-    );
-
-    // 3. Create the official leaderboard ranking from eligible attempts.
-    const officialLeaderboard: LeaderboardItemDto[] = eligibleAttempts.map(
-      (attempt, index) => ({
-        rank: index + 1,
-        name: attempt.user?.name || 'Peserta',
-        score: Math.round(attempt.totalScore || 0),
-        isCurrentUser: attempt.userId === userId,
-      }),
-    );
-
-    // 4. Find the current user's rank among ALL participants.
-    let currentUserRank: LeaderboardItemDto | null = null;
-    const userAttemptIndex = allFinishedAttempts.findIndex(
-      (a) => a.userId === userId,
-    );
-
-    if (userAttemptIndex !== -1) {
-      const userAttempt = allFinishedAttempts[userAttemptIndex];
-      currentUserRank = {
-        rank: userAttemptIndex + 1,
-        name: userAttempt.user?.name || 'Peserta',
-        score: Math.round(userAttempt.totalScore || 0),
-        isCurrentUser: true,
-      };
-    }
-
-    // 5. Get the top 10 from the official leaderboard.
-    const top10 = officialLeaderboard.slice(0, 10);
-
+    // Deterministic ranking (score desc, earlier finish, attempt id) from the finalized snapshot.
+    const rows = await this.prisma.$queryRaw<
+      Array<{ userId: string; name: string | null; rank: number; score: number }>
+    >(Prisma.sql`
+      SELECT r.user_id AS "userId", u.name AS name, r.rank AS rank, r.score AS score
+      FROM lifecycle_ranking(${tryoutId}) r JOIN public."user" u ON u.id = r.user_id
+      ORDER BY r.rank`);
+    const toItem = (row: (typeof rows)[number]): LeaderboardItemDto => ({
+      rank: Number(row.rank),
+      name: row.name || 'Peserta',
+      score: Math.round(Number(row.score) || 0),
+      isCurrentUser: row.userId === userId,
+    });
+    const mine = rows.find((row) => row.userId === userId);
     return {
-      top10,
-      currentUserRank,
+      top10: rows.slice(0, 10).map(toItem),
+      currentUserRank: mine ? toItem(mine) : null,
     };
   }
 
@@ -852,7 +814,7 @@ export class TryoutService {
     }
 
     const isReviewMode = currentAttempt.status === 'FINISHED';
-    if (isReviewMode && !areTryoutResultsAvailable(currentAttempt.tryOut?.scheduledEnd)
+    if (isReviewMode && !(await isTryoutResultsAvailable(this.prisma, { id: tryOutId, scheduledEnd: currentAttempt.tryOut?.scheduledEnd }))
       && !(await getSandboxUserIdSet(this.prisma)).has(userId)) {
       throw new ForbiddenException({
         code: 'TRYOUT_REVIEW_NOT_RELEASED',
@@ -900,6 +862,9 @@ export class TryoutService {
             showSolution = true;
           }
         } else if (tryout && tryout.solutionPrice <= 0) {
+          showSolution = true;
+        }
+        if (!showSolution && (await isFullyFreeTryout(this.prisma, tryOutId))) {
           showSolution = true;
         }
       }

@@ -1,4 +1,4 @@
-import { areTryoutResultsAvailable } from '../../common/utils/tryout-results.util';
+import { isTryoutResultsAvailable } from '../../common/utils/tryout-results.util';
 import {
   Injectable,
   BadRequestException,
@@ -631,7 +631,7 @@ export class ExamService implements OnModuleInit, OnModuleDestroy {
     }
     const isSandbox = (await getSandboxUserIdSet(this.prisma)).has(userId);
     if (attempt.status === 'FINISHED') {
-      return this.getFinishedExamResult(attemptId, isSandbox ? new Date(0) : attempt.tryOut?.scheduledEnd);
+      return this.getFinishedExamResult(attemptId, isSandbox || (await isTryoutResultsAvailable(this.prisma, { id: attempt.tryOutId, scheduledEnd: attempt.tryOut?.scheduledEnd })));
     }
     if (attempt.status !== 'IN_PROGRESS') {
       throw new BadRequestException('Attempt tidak aktif atau sudah selesai.');
@@ -666,15 +666,15 @@ export class ExamService implements OnModuleInit, OnModuleDestroy {
     // 3. Calculate 3PL EAP IRT scores (per subtest and composite overall score) & persist
     await this.irtService.calculateAndSaveAttemptScore(attemptId, userId);
 
-    return this.getFinishedExamResult(attemptId, isSandbox ? new Date(0) : attempt.tryOut?.scheduledEnd);
+    return this.getFinishedExamResult(attemptId, isSandbox || (await isTryoutResultsAvailable(this.prisma, { id: attempt.tryOutId, scheduledEnd: attempt.tryOut?.scheduledEnd })));
   }
 
-  private async getFinishedExamResult(attemptId: string, scheduledEnd: Date | null | undefined) {
+  private async getFinishedExamResult(attemptId: string, released: boolean) {
     const result = await this.prisma.tryOutAttempt.findUnique({
       where: { id: attemptId },
       include: { subtestScores: { orderBy: { subtest: { order: 'asc' } } } },
     });
-    if (!result || areTryoutResultsAvailable(scheduledEnd)) return result;
+    if (!result || released) return result;
     return { ...result, totalScore: null, subtestScores: [] };
   }
 

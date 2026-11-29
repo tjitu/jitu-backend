@@ -1,11 +1,8 @@
 # Free registration & growth
 
-Free registration now always starts with WhatsApp number, contact email and school, followed by Instagram username and social declarations. The campaign URL determines the requirements automatically:
+> **Superseded in part (29 Nov 2026).** Free Registration v2 replaced the WhatsApp/email/school step and the mandatory community requirement. See `tryout-lifecycle.md`. Migrations `20261128000500`-`20261128000700` remain applied and immutable; `20261129000200_free_registration_v2` replaces their functions.
 
-- Empty campaign URL: follow @jituptn and join Komunitas JITU are required.
-- Campaign URL present: follow @jituptn plus the configured like/tag/Story/mention requirements.
-
-Follow and Instagram username are mandatory in both modes, including when manual review is disabled. The UI says ?Ceklis jika sudah.? Community mode reminds participants to use the same phone number as their bio. Existing paid registrations and sandbox preview retain their previous behavior; already registered attempts are grandfathered.
+Free registration now needs only the Instagram checklist (follow, like & tag 3 friends, share Story & mention, each configurable per tryout) and the Instagram username, followed by manual administrator verification. With no campaign URL only following @jituptn can be requested (and registration cannot be opened for Free). Community membership is optional, never required for submission, approval or access; the invitation link is configured per tryout and falls back to the shared default. Registration opens only through the tryout lifecycle gate.
 
 ## Data and invariants
 

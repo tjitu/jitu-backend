@@ -23,9 +23,10 @@ export class RegisterTryoutDto {
   @ValidateNested() @Type(() => GrowthSubmissionDto) @IsOptional() growth?: GrowthSubmissionDto;
 }
 export class GrowthClientEventDto {
-  @IsIn(['registration_button_clicked','social_engagement_modal_viewed','social_engagement_link_clicked',
+  @IsIn(['registration_button_clicked','registration_method_selected','results_viewed','discussion_opened','prize_claim_started','social_engagement_modal_viewed','social_engagement_link_clicked',
     'social_engagement_modal_abandoned','community_invitation_clicked','community_invitation_viewed']) event!: string;
   @IsUUID('4') eventId!: string;
   @IsUUID('4') sessionId!: string;
   @IsIn(['follow','likeTag','story','community']) @IsOptional() link?: string;
+  @IsIn(['FREE','COIN','PREMIUM','PAID']) @IsOptional() method?: string;
 }
