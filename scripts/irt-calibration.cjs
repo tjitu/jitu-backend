@@ -146,4 +146,44 @@ function buildSql(calibration, { batch, rescoreTryouts = [] }) {
   return lines.join('\n');
 }
 
-module.exports = { invNorm, normPdf, pearson, calibrateItems, summarize, mean, sd, buildSql, DIFFICULTY_PRIOR_B, DEFAULT_C, BOUNDS };
+/**
+ * Cohort standardization, per subtest: score = mean + sd * (θ - μ) / σ, clamped to [min, max].
+ * μ and σ come from participants who answered at least one item correctly (abandoned/empty attempts would only
+ * inflate σ); every participant is still scored with those constants. Run it once the exam is over, right before
+ * results are published, because the scale is relative to the cohort.
+ *
+ * @param {Array<{attemptId:string, active:boolean, subtests:Array<{subtestId:string, theta:number}>}>} rows
+ */
+function standardizeSubtests(rows, options = {}) {
+  const targetMean = options.mean ?? 500, targetSd = options.sd ?? 100, min = options.min ?? 200, max = options.max ?? 1000;
+  const minN = options.minN ?? 10;
+  const thetas = new Map();
+  for (const row of rows) {
+    if (!row.active) continue;
+    for (const sub of row.subtests) {
+      if (!thetas.has(sub.subtestId)) thetas.set(sub.subtestId, []);
+      thetas.get(sub.subtestId).push(sub.theta);
+    }
+  }
+  const stats = new Map();
+  for (const [subtestId, values] of thetas) {
+    const m = mean(values), sigma = sd(values);
+    if (values.length < minN || !(sigma > 1e-6)) {
+      throw new Error(`Cannot standardize subtest ${subtestId}: need at least ${minN} participants with a non-constant ability estimate (have ${values.length}).`);
+    }
+    stats.set(subtestId, { n: values.length, thetaMean: m, thetaSd: sigma });
+  }
+  const scoreOf = (subtestId, theta) => {
+    const st = stats.get(subtestId);
+    if (!st) throw new Error(`No standardization statistics for subtest ${subtestId}`);
+    return Math.round(Math.max(min, Math.min(max, targetMean + targetSd * (theta - st.thetaMean) / st.thetaSd)));
+  };
+  const scored = rows.map((row) => {
+    const subtests = row.subtests.map((sub) => ({ ...sub, score: scoreOf(sub.subtestId, sub.theta) }));
+    const overall = subtests.length ? Math.round(Math.max(min, Math.min(max, mean(subtests.map((x) => x.score))))) : min;
+    return { attemptId: row.attemptId, subtests, overall };
+  });
+  return { stats, scored, scale: { type: 'COHORT_STANDARD', mean: targetMean, sd: targetSd, min, max } };
+}
+
+module.exports = { standardizeSubtests, invNorm, normPdf, pearson, calibrateItems, summarize, mean, sd, buildSql, DIFFICULTY_PRIOR_B, DEFAULT_C, BOUNDS };

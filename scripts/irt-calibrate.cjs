@@ -13,6 +13,9 @@
  *   --min-n=30         responses needed before an item is labelled EMPIRICAL (otherwise BLENDED with the difficulty prior)
  *   --prior-weight=50  pseudo-observations given to the prior (higher = trust EASY/MEDIUM/HARD labels more)
  *   --out=DIR          output directory
+ *   --standardize      score on the UTBK-like cohort scale: per subtest 500 + 100*(theta-mean)/sd, clamped to 200..1000.
+ *                      Run it AFTER the exam ended and BEFORE publishing results (the scale is relative to the cohort).
+ *   --keep-params      do not touch item parameters; only re-score/standardize with the parameters currently stored
  *   --apply --confirm  update Question.irt_a/b/c in one transaction (old values go to "QuestionIrtBackup")
  *   --rescore          with --apply: recompute scores for tryouts whose results are NOT yet published
  *   IRT_DB_SSL=relaxed accept the pooler certificate without a CA bundle (only for this one-off admin script)
@@ -20,7 +23,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { calibrateItems, summarize, buildSql, mean, sd } = require('./irt-calibration.cjs');
+const { calibrateItems, summarize, buildSql, mean, sd, standardizeSubtests } = require('./irt-calibration.cjs');
 
 function parseArgs(argv) {
   const out = { flags: new Set() };
@@ -59,6 +62,7 @@ async function main() {
   const apply = args.flags.has('apply') && args.flags.has('confirm');
   if (args.flags.has('apply') && !apply) throw new Error('--apply needs --confirm as well.');
   const minN = Number(args['min-n'] ?? 30), priorWeight = Number(args['prior-weight'] ?? 50);
+  const standardize = args.flags.has('standardize'), keepParams = args.flags.has('keep-params');
   const engine = loadEngine();
   const { Client } = require('pg');
   const client = new Client({ connectionString: process.env.DATABASE_URL, ssl: process.env.IRT_DB_SSL === 'relaxed' ? { rejectUnauthorized: false } : undefined });
@@ -79,7 +83,7 @@ async function main() {
         `SELECT a.id,a.total_score AS "totalScore" FROM "TryOutAttempt" a JOIN "user" u ON u.id=a."userId"
          WHERE a.try_out_id=$1 AND a.status='FINISHED' AND COALESCE(u."isSandbox",false)=false AND COALESCE(u."isBanned",false)=false`, [tryoutId]);
       const { rows: released } = await client.query('SELECT lifecycle_results_available($1) AS released', [tryoutId]).catch(() => ({ rows: [{ released: null }] }));
-      const entry = { tryoutId, questions: questions.length, participants: attempts.length, resultsReleased: released[0].released };
+      const entry = { tryoutId, questions: questions.length, participants: attempts.length, resultsReleased: released[0].released, warnings: [] };
       if (attempts.length < 2 || !questions.length) { entry.skipped = 'Not enough finished attempts or ready questions.'; report.tryouts.push(entry); continue; }
       const { rows: answers } = await client.query('SELECT tryout_attempt_id AS "attemptId",question_id AS "questionId","isCorrect" FROM "UserAnswer" WHERE tryout_attempt_id = ANY($1)', [attempts.map((a) => a.id)]);
       const correct = new Map();
@@ -87,7 +91,7 @@ async function main() {
       // Every participant saw every ready question; unanswered counts as incorrect (same rule as the engine).
       const participants = attempts.map((a) => Object.fromEntries(questions.map((q) => [q.id, correct.get(`${a.id}|${q.id}`) ? 1 : 0])));
       const calibration = calibrateItems(questions.map((q) => ({ id: q.id, subtestId: q.subtestId, type: q.type, difficulty: q.difficulty, c: q.irt_c })), participants, { minN, priorWeight });
-      const calById = new Map(calibration.map((r) => [r.id, r]));
+      const calById = new Map((keepParams ? questions.map((q) => ({ id: q.id, a: q.irt_a, b: q.irt_b, c: q.irt_c, source: 'STORED' })) : calibration).map((r) => [r.id, r]));
       // Score distributions under current parameters vs the new ones.
       const subtestsByAttempt = new Map();
       for (const attempt of attempts) {
@@ -101,10 +105,25 @@ async function main() {
       const qById = new Map(questions.map((q) => [q.id, q]));
       const current = scoreAttempts(engine, attempts, subtestsByAttempt, (it) => ({ a: qById.get(it.id).irt_a, b: qById.get(it.id).irt_b, c: qById.get(it.id).irt_c }));
       const proposed = scoreAttempts(engine, attempts, subtestsByAttempt, (it) => ({ a: calById.get(it.id).a, b: calById.get(it.id).b, c: calById.get(it.id).c }));
+      if (standardize) {
+        // Participants with no correct answer are excluded from the cohort statistics only.
+        const active = new Set(attempts.filter((a) => (subtestsByAttempt.get(a.id) ? [...subtestsByAttempt.get(a.id).values()].some((g) => g.list.some((it) => it.correct)) : false)).map((a) => a.id));
+        const std = standardizeSubtests(proposed.map((r) => ({ attemptId: r.attempt.id, active: active.has(r.attempt.id),
+          subtests: r.evaluation.subtestScores.map((s) => ({ subtestId: s.subtestId, theta: s.theta })) })), { minN: 10 });
+        const byAttempt = new Map(std.scored.map((x) => [x.attemptId, x]));
+        for (const r of proposed) {
+          const scored = byAttempt.get(r.attempt.id);
+          const scoreBySubtest = new Map(scored.subtests.map((x) => [x.subtestId, x.score]));
+          r.evaluation.subtestScores = r.evaluation.subtestScores.map((s) => ({ ...s, score: scoreBySubtest.get(s.subtestId) }));
+          r.evaluation.overallScore = scored.overall;
+        }
+        entry.scale = { ...std.scale, cohort: active.size, perSubtest: Object.fromEntries([...std.stats].map(([id, v]) => [id, { n: v.n, thetaMean: Number(v.thetaMean.toFixed(3)), thetaSd: Number(v.thetaSd.toFixed(3)) }])) };
+        if (active.size < 100) entry.warnings.push(`Standardizing on only ${active.size} participants: the scale is unstable. Re-run when the whole cohort has finished.`);
+      }
       const thetas = proposed.flatMap((r) => r.evaluation.subtestScores.map((s) => s.theta));
       const mu = mean(thetas), sigma = sd(thetas) || 1;
       const zScaled = proposed.map((r) => Math.round(Math.max(200, Math.min(1000, mean(r.evaluation.subtestScores.map((s) => Math.max(200, Math.min(1000, 500 + 100 * (s.theta - mu) / sigma))))))));
-      entry.sources = calibration.reduce((acc, r) => ((acc[r.source] = (acc[r.source] || 0) + 1), acc), {});
+      entry.sources = keepParams ? { STORED: questions.length } : calibration.reduce((acc, r) => ((acc[r.source] = (acc[r.source] || 0) + 1), acc), {});
       entry.scores = {
         stored: summarize(attempts.map((a) => Number(a.totalScore))),
         recomputedCurrentParams: summarize(current.map((r) => r.evaluation.overallScore)),
@@ -112,12 +131,11 @@ async function main() {
         proposedParamsStandardized: summarize(zScaled),
       };
       entry.thetaPopulation = { mean: Number(mu.toFixed(3)), sd: Number(sigma.toFixed(3)) };
-      entry.warnings = [];
       if (attempts.length < 100) entry.warnings.push(`Only ${attempts.length} participants: parameters are rough estimates. Prefer re-running with at least 100.`);
       if (released[0].released) entry.warnings.push('Results are already published: report only. Parameters and scores of this tryout are NOT changed.');
       report.tryouts.push(entry);
       // Released tryouts are report-only: changing their item parameters would no longer match the frozen published scores.
-      if (!released[0].released) { allCalibration.push(...calibration); rescorePlan.push({ tryoutId, proposed }); }
+      if (!released[0].released) { if (!keepParams) allCalibration.push(...calibration); rescorePlan.push({ tryoutId, proposed }); }
     }
 
     const batch = `calib-${stamp}`;
@@ -133,7 +151,7 @@ async function main() {
     await client.query('SET default_transaction_read_only = off');
     await client.query('BEGIN');
     try {
-      await client.query(sql.replace(/^BEGIN;|COMMIT;$/gm, ''));
+      if (allCalibration.length) await client.query(sql.replace(/^BEGIN;|COMMIT;$/gm, ''));
       if (args.flags.has('rescore')) {
         for (const plan of rescorePlan) {
           for (const { attempt, evaluation } of plan.proposed) {

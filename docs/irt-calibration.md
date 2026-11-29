@@ -31,8 +31,26 @@ npm run irt:calibrate -- --tryout=to-snbt-2026-02 --apply --confirm --rescore
 
 Rollback parameter: perintah `UPDATE ... FROM "QuestionIrtBackup"` ada di bagian bawah file SQL yang dihasilkan.
 
-## Hal yang perlu diputuskan
+## Skala skor mirip UTBK (`--standardize`)
 
-Laporan menampilkan `proposedParamsStandardized`: skor bila θ distandarkan terhadap peserta (rata-rata 500, SD 100). Ini yang membuat rentang skor tidak terkompresi, tetapi mengubah arti skor, jadi belum diterapkan di mesin. Tentukan dulu sebelum hasil dipublikasikan.
+Rumus resmi skor UTBK tidak dipublikasikan. Yang diketahui: rata-rata per subtes sekitar 500 dan sebagian besar peserta di 300-600. Opsi `--standardize` meniru itu:
+
+- Per subtes: `skor = 500 + 100 x (theta - rata-rata theta peserta) / SD theta peserta`, dibatasi 200 sampai 1000. Skor total = rata-rata 7 subtes.
+- Rata-rata dan SD dihitung dari peserta yang punya minimal satu jawaban benar; peserta kosong tetap dinilai.
+- Skala ini **relatif terhadap peserta**. Jalankan **setelah ujian berakhir dan semua peserta selesai, tepat sebelum Publikasikan**. Dengan kurang dari 100 peserta laporan memberi peringatan.
+- Minimal 10 peserta aktif per subtes; di bawah itu skrip menolak.
+- Dengan sebaran peserta yang normal, peserta terbaik di kelompok seratusan orang berada sekitar 650-720; skor 800 ke atas baru muncul pada kelompok sangat besar (3 SD di atas rata-rata).
+
+Urutan yang disarankan setelah ujian berakhir:
+
+```powershell
+npm run irt:calibrate -- --tryout=to-snbt-2026-02 --standardize
+# baca irt-out/irt-report-*.json, lalu:
+npm run irt:calibrate -- --tryout=to-snbt-2026-02 --standardize --apply --confirm --rescore
+```
+
+Tambahkan `--keep-params` bila parameter soal sudah final dan hanya skalanya yang ingin dihitung ulang.
+
+## Catatan
 
 Kualitas kalibrasi naik seiring jumlah peserta; di bawah 100 peserta hasilnya hanya perkiraan kasar.

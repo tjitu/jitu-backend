@@ -87,3 +87,51 @@ test('participants with no correct answer are ignored when estimating items (but
  assert.equal(without.n,40);assert.equal(withEmpty.n,80);
  assert.ok(without.b<withEmpty.b,'empty attempts must not make items look harder');
 });
+
+const {standardizeSubtests,mean:meanOf,sd:sdOf}=require('../scripts/irt-calibration.cjs');
+function cohort(n,{seed=5,shift=0.8,spread=0.5,empty=0}={}){
+ const r=rng(seed);const rows=[];
+ for(let i=0;i<n;i++){rows.push({attemptId:'a'+i,active:true,subtests:[{subtestId:'PU',theta:shift+spread*normal(r)},{subtestId:'PM',theta:-0.4+0.9*normal(r)}]});}
+ for(let i=0;i<empty;i++)rows.push({attemptId:'e'+i,active:false,subtests:[{subtestId:'PU',theta:-2.1},{subtestId:'PM',theta:-2.1}]});
+ return rows;
+}
+
+test('standardization puts every subtest at mean 500 and SD 100 regardless of how compressed the raw theta is',()=>{
+ const {scored,scale}=standardizeSubtests(cohort(300));
+ assert.deepEqual([scale.mean,scale.sd,scale.min,scale.max],[500,100,200,1000]);
+ for(const id of ['PU','PM']){
+  const scores=scored.map(s=>s.subtests.find(x=>x.subtestId===id).score);
+  assert.ok(Math.abs(meanOf(scores)-500)<1.5,id+' mean '+meanOf(scores));
+  assert.ok(Math.abs(sdOf(scores)-100)<2,id+' sd '+sdOf(scores));
+ }
+ // The best participants can now reach 700+ (the old scale topped out around 700 for a perfect paper).
+ assert.ok(Math.max(...scored.map(s=>s.overall))>650);
+ // Overall score is the rounded mean of the subtest scores and stays inside the bounds.
+ for(const s of scored){assert.equal(s.overall,Math.round(meanOf(s.subtests.map(x=>x.score))));assert.ok(s.overall>=200&&s.overall<=1000);}
+});
+
+test('standardization is monotone in theta and clamps to 200..1000',()=>{
+ const rows=cohort(200);
+ rows.push({attemptId:'top',active:true,subtests:[{subtestId:'PU',theta:50},{subtestId:'PM',theta:50}]});
+ rows.push({attemptId:'bottom',active:true,subtests:[{subtestId:'PU',theta:-50},{subtestId:'PM',theta:-50}]});
+ const {scored}=standardizeSubtests(rows);
+ const by=Object.fromEntries(scored.map(s=>[s.attemptId,s]));
+ assert.equal(by.top.overall,1000);assert.equal(by.bottom.overall,200);
+ const ordered=[...rows].sort((a,b)=>a.subtests[0].theta-b.subtests[0].theta).map(r=>by[r.attemptId].subtests[0].score);
+ for(let i=1;i<ordered.length;i++)assert.ok(ordered[i]>=ordered[i-1]);
+});
+
+test('abandoned attempts do not distort the cohort scale but are still scored',()=>{
+ const withEmpty=cohort(120,{empty:30});
+ const {scored,stats}=standardizeSubtests(withEmpty);
+ assert.equal(stats.get('PU').n,120);
+ const active=scored.filter(s=>s.attemptId.startsWith('a'));
+ assert.ok(Math.abs(meanOf(active.map(s=>s.subtests[0].score))-500)<2);
+ assert.ok(scored.filter(s=>s.attemptId.startsWith('e')).every(s=>s.overall<350));
+});
+
+test('standardization refuses a cohort that is too small or has no variance',()=>{
+ assert.throws(()=>standardizeSubtests(cohort(5)),/at least 10 participants/);
+ const flat=Array.from({length:30},(_,i)=>({attemptId:'f'+i,active:true,subtests:[{subtestId:'PU',theta:0.3}]}));
+ assert.throws(()=>standardizeSubtests(flat),/non-constant/);
+});
