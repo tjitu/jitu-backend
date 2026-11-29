@@ -13,6 +13,10 @@ export const SCORE_MIN = 200;
 export const SCORE_MAX = 1000;
 export const SCORE_MEAN = 500;
 export const SCORE_SD = 100;
+/** Anchored reporting scale: no correct answer = 200, average ability (theta 0) = 500, a perfect paper = 900. */
+export const SCORE_BOTTOM_ANCHOR = 200;
+export const SCORE_CENTER_ANCHOR = 500;
+export const SCORE_TOP_ANCHOR = 900;
 
 interface QuadratureNode {
   theta: number;
@@ -143,6 +147,38 @@ export function thetaToUtbkScore(theta: number): number {
   return Math.round(Math.max(SCORE_MIN, Math.min(SCORE_MAX, rawScore)));
 }
 
+export interface ThetaAnchors {
+  /** Ability estimate for an all-wrong paper on this subtest (negative). */
+  bottom: number;
+  /** Ability estimate for an all-correct paper on this subtest (positive). */
+  top: number;
+}
+
+/**
+ * Ability estimates of the worst and the perfect paper for these exact items. Because the EAP prior shrinks
+ * extreme patterns, a perfect paper only reaches about +2 theta; anchoring to it lets a near-perfect candidate
+ * score near the top of the scale instead of stopping around 700.
+ */
+export function subtestThetaAnchors(items: StudentItemEvaluation[]): ThetaAnchors {
+  const wrong = items.map((it) => ({ ...it, isCorrect: false }));
+  const right = items.map((it) => ({ ...it, isCorrect: true }));
+  return { bottom: estimateThetaEAP(wrong).theta, top: estimateThetaEAP(right).theta };
+}
+
+/**
+ * Piecewise-linear, continuous and monotone: bottom paper -> 200, theta 0 -> 500, perfect paper -> 900.
+ * Falls back to the plain linear conversion when the anchors are degenerate (for example an empty subtest).
+ */
+export function thetaToAnchoredScore(theta: number, anchors: ThetaAnchors): number {
+  const { bottom, top } = anchors;
+  if (!(top > 0.1) || !(bottom < -0.1)) return thetaToUtbkScore(theta);
+  const raw =
+    theta >= 0
+      ? SCORE_CENTER_ANCHOR + ((SCORE_TOP_ANCHOR - SCORE_CENTER_ANCHOR) * theta) / top
+      : SCORE_CENTER_ANCHOR - ((SCORE_CENTER_ANCHOR - SCORE_BOTTOM_ANCHOR) * theta) / bottom;
+  return Math.round(Math.max(SCORE_MIN, Math.min(SCORE_MAX, raw)));
+}
+
 /** Evaluates a single subtest and produces its IRT metrics. */
 export function evaluateSubtestIrt(
   input: SubtestEvaluationInput,
@@ -154,7 +190,7 @@ export function evaluateSubtestIrt(
   const emptyCount = items.filter((it) => !it.isAnswered).length;
 
   const { theta, sem } = estimateThetaEAP(items);
-  const score = thetaToUtbkScore(theta);
+  const score = items.length > 0 ? thetaToAnchoredScore(theta, subtestThetaAnchors(items)) : thetaToUtbkScore(theta);
 
   return {
     subtestId,

@@ -167,3 +167,65 @@ describe('IrtEngine', () => {
     });
   });
 });
+
+import {
+  evaluateSubtestIrt as evaluateAnchored,
+  subtestThetaAnchors,
+  thetaToAnchoredScore,
+} from './irt.engine';
+
+describe('anchored score scale (200 / 500 / 900)', () => {
+  const paper = (n: number, wrong: number[] = [], type: 'a' | 'b' = 'a') =>
+    Array.from({ length: n }, (_, i) => ({
+      questionId: `q${i}`,
+      isCorrect: !wrong.includes(i),
+      isAnswered: true,
+      params: { questionId: `q${i}`, a: type === 'a' ? 1.1 : 0.9, b: -1 + (2 * i) / (n - 1), c: 0 },
+    }));
+  const run = (items: ReturnType<typeof paper>) =>
+    evaluateAnchored({ subtestId: 's', subtestName: 'PU', items });
+
+  it('maps a perfect paper to 900 and an empty paper to 200 for every subtest length', () => {
+    for (const n of [20, 30, 40]) {
+      expect(run(paper(n)).score).toBe(900);
+      expect(run(paper(n, Array.from({ length: n }, (_, i) => i))).score).toBe(200);
+    }
+  });
+
+  it('puts a candidate with a single wrong answer above 800', () => {
+    for (const n of [20, 30]) {
+      for (const wrongIndex of [0, Math.floor(n / 2), n - 1]) {
+        expect(run(paper(n, [wrongIndex])).score).toBeGreaterThan(800);
+      }
+    }
+  });
+
+  it('is monotone in the number of wrong answers', () => {
+    const scores = [0, 1, 2, 5, 10, 15, 20, 25, 30].map((wrong) =>
+      run(paper(30, Array.from({ length: wrong }, (_, i) => i))).score,
+    );
+    for (let i = 1; i < scores.length; i++) expect(scores[i]).toBeLessThanOrEqual(scores[i - 1]);
+  });
+
+  it('keeps average ability at 500 and is continuous around it', () => {
+    const anchors = { bottom: -2, top: 2 };
+    expect(thetaToAnchoredScore(0, anchors)).toBe(500);
+    expect(Math.abs(thetaToAnchoredScore(0.001, anchors) - thetaToAnchoredScore(-0.001, anchors))).toBeLessThanOrEqual(1);
+    expect(thetaToAnchoredScore(2, anchors)).toBe(900);
+    expect(thetaToAnchoredScore(-2, anchors)).toBe(200);
+    expect(thetaToAnchoredScore(5, anchors)).toBe(1000); // far above the perfect paper: clamped
+  });
+
+  it('falls back to the linear scale for degenerate anchors and empty subtests', () => {
+    expect(thetaToAnchoredScore(1, { bottom: 0, top: 0 })).toBe(600);
+    expect(run([]).score).toBe(500);
+  });
+
+  it('anchors reflect the items: a harder paper has a higher perfect-paper ability', () => {
+    const easy = subtestThetaAnchors(paper(20));
+    const hard = subtestThetaAnchors(paper(20).map((it) => ({ ...it, params: { ...it.params, b: it.params.b + 1.5 } })));
+    expect(hard.top).toBeGreaterThan(easy.top);
+    expect(easy.bottom).toBeLessThan(0);
+    expect(easy.top).toBeGreaterThan(0);
+  });
+});

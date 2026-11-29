@@ -31,25 +31,22 @@ npm run irt:calibrate -- --tryout=to-snbt-2026-02 --apply --confirm --rescore
 
 Rollback parameter: perintah `UPDATE ... FROM "QuestionIrtBackup"` ada di bagian bawah file SQL yang dihasilkan.
 
-## Skala skor mirip UTBK (`--standardize`)
+## Skala skor (mesin skor, 29 Nov 2026)
 
-Rumus resmi skor UTBK tidak dipublikasikan. Yang diketahui: rata-rata per subtes sekitar 500 dan sebagian besar peserta di 300-600. Opsi `--standardize` meniru itu:
+Skor tiap subtes memakai skala berjangkar (`irt.engine.ts`): kertas tanpa satu pun benar = **200**, kemampuan rata-rata (theta 0) = **500**, kertas sempurna = **900**. Jangkar atas dan bawah dihitung dari soal-soal subtes itu sendiri, jadi subtes yang berbeda panjang dan kesulitannya sama-sama bisa mencapai 900 bila sempurna. Peserta yang salah satu soal saja berada di atas 800. Skala ini tidak bergantung pada peserta lain, sehingga langsung berlaku untuk siapa pun yang selesai, kapan pun.
 
-- Per subtes: `skor = 500 + 100 x (theta - rata-rata theta peserta) / SD theta peserta`, dibatasi 200 sampai 1000. Skor total = rata-rata 7 subtes.
-- Rata-rata dan SD dihitung dari peserta yang punya minimal satu jawaban benar; peserta kosong tetap dinilai.
-- Skala ini **relatif terhadap peserta**. Jalankan **setelah ujian berakhir dan semua peserta selesai, tepat sebelum Publikasikan**. Dengan kurang dari 100 peserta laporan memberi peringatan.
-- Minimal 10 peserta aktif per subtes; di bawah itu skrip menolak.
-- Dengan sebaran peserta yang normal, peserta terbaik di kelompok seratusan orang berada sekitar 650-720; skor 800 ke atas baru muncul pada kelompok sangat besar (3 SD di atas rata-rata).
+Rumus resmi UTBK tidak dipublikasikan; angka jangkar (200/500/900) adalah pilihan kami dan ada di `SCORE_BOTTOM_ANCHOR`, `SCORE_CENTER_ANCHOR`, `SCORE_TOP_ANCHOR` pada `irt.engine.ts`.
 
-Urutan yang disarankan setelah ujian berakhir:
+Setelah deploy mesin skor, hitung ulang peserta yang selesai sebelum deploy (parameter soal tidak diubah):
 
 ```powershell
-npm run irt:calibrate -- --tryout=to-snbt-2026-02 --standardize
-# baca irt-out/irt-report-*.json, lalu:
-npm run irt:calibrate -- --tryout=to-snbt-2026-02 --standardize --apply --confirm --rescore
+npm run build
+npm run irt:calibrate -- --tryout=to-snbt-2026-02 --keep-params --apply --confirm --rescore
 ```
 
-Tambahkan `--keep-params` bila parameter soal sudah final dan hanya skalanya yang ingin dihitung ulang.
+### Alternatif: standarisasi terhadap peserta (`--standardize=cohort`)
+
+Menjadikan rata-rata peserta 500 dan SD 100 per subtes. Tidak dipakai secara bawaan karena peserta terbaik hanya mencapai sekitar +2 SD (sekitar 700) dan skalanya bergantung pada kelompok peserta.
 
 ## Catatan
 
