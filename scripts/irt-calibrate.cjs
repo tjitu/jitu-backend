@@ -86,7 +86,7 @@ async function main() {
       for (const row of answers) correct.set(`${row.attemptId}|${row.questionId}`, row.isCorrect === true);
       // Every participant saw every ready question; unanswered counts as incorrect (same rule as the engine).
       const participants = attempts.map((a) => Object.fromEntries(questions.map((q) => [q.id, correct.get(`${a.id}|${q.id}`) ? 1 : 0])));
-      const calibration = calibrateItems(questions.map((q) => ({ id: q.id, subtestId: q.subtestId, type: q.type, difficulty: q.difficulty })), participants, { minN, priorWeight });
+      const calibration = calibrateItems(questions.map((q) => ({ id: q.id, subtestId: q.subtestId, type: q.type, difficulty: q.difficulty, c: q.irt_c })), participants, { minN, priorWeight });
       const calById = new Map(calibration.map((r) => [r.id, r]));
       // Score distributions under current parameters vs the new ones.
       const subtestsByAttempt = new Map();
@@ -114,10 +114,10 @@ async function main() {
       entry.thetaPopulation = { mean: Number(mu.toFixed(3)), sd: Number(sigma.toFixed(3)) };
       entry.warnings = [];
       if (attempts.length < 100) entry.warnings.push(`Only ${attempts.length} participants: parameters are rough estimates. Prefer re-running with at least 100.`);
-      if (released[0].released) entry.warnings.push('Results are already published: re-scoring is blocked to protect released scores.');
+      if (released[0].released) entry.warnings.push('Results are already published: report only. Parameters and scores of this tryout are NOT changed.');
       report.tryouts.push(entry);
-      allCalibration.push(...calibration);
-      if (!released[0].released) rescorePlan.push({ tryoutId, proposed });
+      // Released tryouts are report-only: changing their item parameters would no longer match the frozen published scores.
+      if (!released[0].released) { allCalibration.push(...calibration); rescorePlan.push({ tryoutId, proposed }); }
     }
 
     const batch = `calib-${stamp}`;

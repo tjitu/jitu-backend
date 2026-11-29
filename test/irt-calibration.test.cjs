@@ -77,3 +77,13 @@ test('summary statistics describe a score distribution',()=>{
  const s=summarize([300,400,500,600,700]);
  assert.deepEqual([s.n,s.min,s.median,s.max,s.mean],[5,300,500,700,500]);
 });
+
+test('participants with no correct answer are ignored when estimating items (but not when disabled)',()=>{
+ const items=[{id:'q1',subtestId:'s',type:'PILIHAN_GANDA',difficulty:'MEDIUM'},{id:'q2',subtestId:'s',type:'PILIHAN_GANDA',difficulty:'MEDIUM'}];
+ const real=Array.from({length:40},(_,i)=>({q1:i%4===0?0:1,q2:(i+1)%2}));
+ const empty=Array.from({length:40},()=>({q1:0,q2:0}));
+ const withEmpty=calibrateItems(items,[...real,...empty],{excludeEmpty:false}).find(e=>e.id==='q1');
+ const without=calibrateItems(items,[...real,...empty]).find(e=>e.id==='q1');
+ assert.equal(without.n,40);assert.equal(withEmpty.n,80);
+ assert.ok(without.b<withEmpty.b,'empty attempts must not make items look harder');
+});

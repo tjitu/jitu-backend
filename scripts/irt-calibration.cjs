@@ -8,7 +8,7 @@
  *   a_emp = ρ / sqrt(1-ρ²)            ρ = biserial item-rest correlation
  *   b_emp = -Φ⁻¹(p_adj) / ρ           p_adj = (p - c) / (1 - c)   (guessing-corrected proportion correct)
  *   a = w·a_emp + (1-w)·1.0,  b = w·b_emp + (1-w)·b_prior,   w = n / (n + priorWeight)
- * Guessing (c) is not estimated: it stays at the engine defaults (0.2 multiple choice, 0 short answer).
+ * Guessing (c) is not estimated: it stays at the value stored on each question (engine default 0.2 / 0 only when missing).
  */
 
 const DIFFICULTY_PRIOR_B = { EASY: -1, MEDIUM: 0, HARD: 1 };
@@ -51,15 +51,20 @@ function pearson(x, y) {
 }
 
 /**
- * @param {Array<{id:string, subtestId:string, type?:string, difficulty?:string}>} items
+ * @param {Array<{id:string, subtestId:string, type?:string, difficulty?:string, c?:number}>} items
  * @param {Array<Map<string,number>|Record<string,number>>} participants  per participant: questionId -> 1 (correct) | 0
  *        Unanswered or wrong = 0, missing key = the item was not shown to this participant (skipped).
- * @param {{priorWeight?:number, minN?:number}} options
+ * @param {{priorWeight?:number, minN?:number, excludeEmpty?:boolean}} options
  */
 function calibrateItems(items, participants, options = {}) {
   const priorWeight = options.priorWeight ?? 50;
   const minN = options.minN ?? 30;
   const get = (row, id) => (row instanceof Map ? row.get(id) : row[id]);
+  // Participants without a single correct answer (abandoned or auto-finished attempts) say nothing about item
+  // difficulty and would push every item harder, so they are left out of the estimation (they are still re-scored).
+  if (options.excludeEmpty !== false) {
+    participants = participants.filter((row) => items.some((item) => get(row, item.id) === 1));
+  }
   const bySubtest = new Map();
   for (const item of items) {
     if (!bySubtest.has(item.subtestId)) bySubtest.set(item.subtestId, []);
@@ -70,7 +75,8 @@ function calibrateItems(items, participants, options = {}) {
     // Rest score per participant within the subtest (excludes the item being calibrated).
     const totals = participants.map((row) => group.reduce((sum, item) => sum + (get(row, item.id) === 1 ? 1 : 0), 0));
     for (const item of group) {
-      const c = DEFAULT_C[item.type] ?? 0;
+      // Use the guessing parameter stored on the question (that is what scoring uses); fall back to the engine defaults.
+      const c = Number.isFinite(item.c) ? item.c : (DEFAULT_C[item.type] ?? 0);
       const priorB = DIFFICULTY_PRIOR_B[String(item.difficulty || '').toUpperCase()] ?? 0;
       const x = [], rest = [];
       participants.forEach((row, index) => {
