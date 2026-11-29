@@ -624,6 +624,7 @@ export class TryoutService {
     });
     const mine = rows.find((row) => row.userId === userId);
     return {
+      highlightCount: access.highlightCount ?? 10,
       top10: rows.slice(0, 10).map(toItem),
       currentUserRank: mine ? toItem(mine) : null,
     };

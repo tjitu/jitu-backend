@@ -101,6 +101,7 @@ export class LeaderboardItemDto {
 }
 
 export class LeaderboardDto {
+  highlightCount?: number;
   top10: LeaderboardItemDto[];
   currentUserRank: LeaderboardItemDto | null;
 }

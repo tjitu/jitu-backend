@@ -21,7 +21,7 @@ async function createGrowthDatabase() {
    CREATE TABLE "TokenTransaction" (id text PRIMARY KEY,"userId" text,amount integer,type text,"referenceId" text,"createdAt" timestamp);
    INSERT INTO "TryOut" (id,title) VALUES ('legacy','Legacy tryout');`);
   const migrations=path.resolve(__dirname,'../prisma/migrations');
-  for(const dir of (await fs.readdir(migrations)).filter(x=>x.startsWith('20261128')||x.startsWith('20261129')).sort()) {
+  for(const dir of (await fs.readdir(migrations)).filter(x=>/^202611(28|29|30)/.test(x)).sort()) {
    await pool.query(await fs.readFile(path.join(migrations,dir,'migration.sql'),'utf8'));
   }
   return {pool,url:url.toString(),cleanup};
