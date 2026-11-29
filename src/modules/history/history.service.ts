@@ -45,7 +45,7 @@ export class HistoryService {
       },
     });
 
-    const released = await loadResultsAvailability(this.prisma, tryouts.map((a) => ({ id: a.tryOut.id, scheduledEnd: a.tryOut.scheduledEnd })));
+    const released = await loadResultsAvailability(this.prisma, tryouts.map((a) => ({ id: a.tryOut.id, scheduledEnd: a.tryOut.scheduledEnd })), userId);
 
     return tryouts.map((tryout) => {
       const start = new Date(tryout.startedAt);
@@ -94,7 +94,7 @@ export class HistoryService {
         totalQuestions: totalQuestion,
         category: tryout.tryOut.batch,
         status: 'selesai',
-        breakdown: scores,
+        breakdown: released.get(tryout.tryOut.id) ? scores : { pu: 0, ppu: 0, pbm: 0, pk: 0, lbi: 0, lbe: 0, pm: 0 },
       };
     });
   }

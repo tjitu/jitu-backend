@@ -36,10 +36,10 @@ const publish=(id,force=false)=>pool.query('SELECT lifecycle_publish_results($1,
 const claim=(tryout,u,input)=>pool.query('SELECT prize_claim_submit($1,$2,$3::jsonb) c',[tryout,u,JSON.stringify({requestKey:randomUUID(),...input})]);
 const good={provider:'GOPAY',accountNumber:'081234567890',accountHolderName:'Siti Nurhaliza'};
 
-test('results stay hidden until published; managed tryouts never release provisional rankings',async()=>{
+test('results open automatically at exam end; free paid-tryout participants still lack discussion access',async()=>{
  const t=await ended();const a=await participant(t,900);
- assert.equal((await pool.query('SELECT lifecycle_results_available($1) r',[t])).rows[0].r,false);
- assert.equal((await pool.query('SELECT count(*)::int n FROM lifecycle_ranking($1)',[t])).rows[0].n,0);
+ assert.equal((await pool.query('SELECT lifecycle_results_available($1) r',[t])).rows[0].r,true);
+ assert.equal((await pool.query('SELECT count(*)::int n FROM lifecycle_ranking($1)',[t])).rows[0].n,1);
  assert.equal((await pool.query('SELECT lifecycle_discussion_access($1,$2) r',[t,a])).rows[0].r,false);
  await publish(t);
  assert.equal((await pool.query('SELECT lifecycle_results_available($1) r',[t])).rows[0].r,true);
@@ -115,7 +115,7 @@ test('discussion entitlements: free gets none automatically; coin and premium do
  const free=await participant(t,500,{method:'FREE'}),coin=await participant(t,500,{method:'COIN'}),premium=await participant(t,500,{method:'PREMIUM',premium:true});
  const outsider=await user();
  const access=async(u)=>(await pool.query('SELECT lifecycle_discussion_access($1,$2) r',[t,u])).rows[0].r;
- assert.equal(await access(coin),false);await publish(t); // nothing before release
+ assert.equal(await access(coin),true);await publish(t); // access already opens at period end
  assert.deepEqual([await access(free),await access(coin),await access(premium),await access(outsider)],[false,true,true,false]);
  // Expired premium loses the entitlement; the stored registration method is preserved.
  await pool.query(`UPDATE "user" SET "premiumExpiresAt"=NOW() AT TIME ZONE 'UTC'-interval '1 day' WHERE id=$1`,[premium]);

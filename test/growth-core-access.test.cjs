@@ -28,6 +28,7 @@ test('approval passes the verification gate but retains the future scheduling re
  const f=await fixture(db.pool),v=(await submit(db.pool,f)).verification;
  await review(db.pool,f,v.id,v.version,'APPROVE',{checklist:confirmed});
  await assertGrowthAccess(client,f.tryout,f.user);
+ await db.pool.query(`UPDATE "TryOut" SET "scheduledStart"=NOW() AT TIME ZONE 'UTC'+interval '1 hour' WHERE id=$1`,[f.tryout]);
  await assert.rejects(exam.startExam(f.tryout,f.user),error=>{assert.equal(error.getResponse().code,'TRYOUT_NOT_STARTED');return true;});
  assert.deepEqual((await db.pool.query('SELECT status FROM "TryOutAttempt" WHERE "userId"=$1',[f.user])).rows,[{status:'NOT_STARTED'}]);
 });

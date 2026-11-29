@@ -1,3 +1,4 @@
+import { loadTryoutAccess, visibleResultTryoutIds } from '../tryout/tryout-access';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -87,6 +88,7 @@ export class DashboardService {
 
   async getUserStats(userId: string): Promise<UserStatsDto> {
     const now = new Date();
+    const visibleIds = await visibleResultTryoutIds(this.prisma, userId);
     const oneWeekAgo = new Date(now.setDate(now.getDate() - 7));
 
     const [
@@ -107,12 +109,12 @@ export class DashboardService {
         },
       }),
       this.prisma.tryOutAttempt.findFirst({
-        where: { userId, status: TryoutStatus.FINISHED, tryOut: { scheduledEnd: { lte: new Date() } } },
+        where: { userId, status: TryoutStatus.FINISHED, tryOutId: { in: visibleIds } },
         orderBy: { finishedAt: 'desc' },
         select: { totalScore: true },
       }),
       this.prisma.tryOutAttempt.aggregate({
-        where: { userId, status: TryoutStatus.FINISHED, tryOut: { scheduledEnd: { lte: new Date() } } },
+        where: { userId, status: TryoutStatus.FINISHED, tryOutId: { in: visibleIds } },
         _max: { totalScore: true },
       }),
       this.prisma.tryOutAttempt.count({
@@ -387,11 +389,12 @@ export class DashboardService {
   }
 
   async getScoreHistory(userId: string): Promise<ScoreDataDto[]> {
+    const visibleIds = await visibleResultTryoutIds(this.prisma, userId);
     const attempts = await this.prisma.tryOutAttempt.findMany({
       where: {
         userId,
         status: 'FINISHED',
-        tryOut: { scheduledEnd: { lte: new Date() } },
+        tryOutId: { in: visibleIds },
       },
       orderBy: {
         finishedAt: 'asc',
@@ -537,6 +540,8 @@ export class DashboardService {
       canAccessTryoutSandbox(this.prisma, userId),
     ]);
 
+    const access = await loadTryoutAccess(this.prisma, tryouts.map(t => t.id), userId);
+    const visibleIds = new Set(await visibleResultTryoutIds(this.prisma, userId));
     const visibleTryouts = tryouts.filter((t) => {
       const status = curationMap.get(t.id) ?? 'DRAFT';
       if (status === 'PUBLISHED' && t.isPublic) return true;
@@ -607,13 +612,14 @@ export class DashboardService {
         createdAt: t.createdAt,
         participants: t._count.attempts,
         isRegistered: t.attempts.length > 0,
+        registrationOpen: access.get(t.id)?.registrationOpen ?? false,
         status,
         latestAttemptId: latestAttempt?.id ?? null,
         latestFinishedAttemptId: latestFinished?.id ?? null,
         resumeUrl,
         isWaitingTransition,
         nextSubtestOrder,
-        score: t.scheduledEnd && t.scheduledEnd <= now
+        score: visibleIds.has(t.id)
           ? latestFinished?.totalScore ?? latestAttempt?.totalScore
           : undefined,
       };
@@ -649,6 +655,7 @@ export class DashboardService {
       canAccessTryoutSandbox(this.prisma, userId),
     ]);
 
+    const access = await loadTryoutAccess(this.prisma, tryouts.map(t => t.id), userId);
     const visibleTryouts = tryouts.filter((t) => {
       const status = curationMap.get(t.id) ?? 'DRAFT';
       if (status === 'PUBLISHED' && t.isPublic) return true;
@@ -668,6 +675,7 @@ export class DashboardService {
       createdAt: t.createdAt,
       participants: t._count.attempts,
       isRegistered: t.attempts.length > 0,
+      registrationOpen: access.get(t.id)?.registrationOpen ?? false,
       status: t.attempts.length > 0 ? t.attempts[0].status : undefined,
     }));
   }

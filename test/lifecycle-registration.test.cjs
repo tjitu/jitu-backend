@@ -15,61 +15,49 @@ async function managed(overrides={},price=0){
  return f;
 }
 
-test('H-2 and H+1 defaults are calculated in Asia/Jakarta from exam start and end',async()=>{
+test('registration defaults to the exam start instant; prize publication keeps its configured release schedule',async()=>{
  const opens=(await pool.query(`SELECT lifecycle_default_opens('2026-12-10 03:00'::timestamp) o,lifecycle_default_release('2026-12-10 06:00'::timestamp) r`)).rows[0];
- assert.equal(new Date(opens.o).toISOString(),'2026-12-08T01:00:00.000Z'); // 8 Dec 08:00 WIB
+ assert.equal(new Date(opens.o).toISOString(),'2026-12-10T03:00:00.000Z'); // exact exam start
  assert.equal(new Date(opens.r).toISOString(),'2026-12-11T01:00:00.000Z'); // 11 Dec 08:00 WIB
- // A start just after midnight WIB still counts from the WIB date (UTC date is the previous day).
+ // A start just after midnight WIB preserves the UTC instant.
  const edge=(await pool.query(`SELECT lifecycle_default_opens('2026-12-09 18:30'::timestamp) o`)).rows[0];
- assert.equal(new Date(edge.o).toISOString(),'2026-12-08T01:00:00.000Z');
+ assert.equal(new Date(edge.o).toISOString(),'2026-12-09T18:30:00.000Z');
 });
 
-test('a published managed tryout stays closed until campaign is confirmed and registration is explicitly opened',async()=>{
+test('registration opens automatically when the public exam starts and the campaign URL exists',async()=>{
  const f=await managed();
- let s=await state(f.tryout);
- assert.equal(s.published,true);assert.equal(s.registrationOpen,false);assert.equal(s.registrationState,'CLOSED');
- await assert.rejects(submit(pool,f),/GROWTH_CLOSED/);
- await assert.rejects(open(f.tryout),/Konfirmasi publikasi kampanye/);
- await confirm(f.tryout);
- s=await state(f.tryout);assert.equal(s.campaignPublished,true);assert.equal(s.registrationOpen,false); // confirmation alone does not open
- await assert.rejects(submit(pool,f),/GROWTH_CLOSED/);
- await open(f.tryout);
- s=await state(f.tryout);assert.equal(s.registrationOpen,true);assert.ok(s.registrationOpenedAt);
+ const s=await state(f.tryout);
+ assert.equal(s.registrationOpen,true);
+ assert.equal(s.campaignPublished,false); // no confirmation or Open button required
  assert.equal((await submit(pool,f)).verification.status,'PENDING_VERIFICATION');
- const events=(await pool.query(`SELECT event FROM "TryoutGrowthEvent" WHERE "tryoutId"=$1 AND event IN ('registration_opened','free_registration_submitted')`,[f.tryout])).rows.map(r=>r.event).sort();
- assert.deepEqual(events,['free_registration_submitted','registration_opened']);
 });
 
-test('opening requires a valid campaign URL, a reached opening time, and a published tryout',async()=>{
- const noUrl=await managed({campaignUrl:''});
- await assert.rejects(confirm(noUrl.tryout),/URL postingan kampanye/);
- const future=await managed();await confirm(future.tryout);
- await pool.query('INSERT INTO "TryoutLifecycle"("tryoutId") VALUES ($1) ON CONFLICT DO NOTHING',[future.tryout]);
- await pool.query(`UPDATE "TryoutLifecycle" SET "registrationOpensAt"=NOW()+interval '2 days' WHERE "tryoutId"=$1`,[future.tryout]);
- await assert.rejects(open(future.tryout),/Jadwal pembukaan/);
- const draft=await managed();await confirm(draft.tryout);
- await pool.query(`UPDATE "TryOut" SET curation_status='DRAFT' WHERE id=$1`,[draft.tryout]);
- await assert.rejects(open(draft.tryout),/belum dipublikasikan/);
- const ended=await managed();await confirm(ended.tryout);
- await pool.query(`UPDATE "TryOut" SET "scheduledStart"=NOW() AT TIME ZONE 'UTC'-interval '2 days',"scheduledEnd"=NOW() AT TIME ZONE 'UTC'-interval '1 day' WHERE id=$1`,[ended.tryout]);
- await assert.rejects(open(ended.tryout),/berakhir/);
+test('campaign and schedule gates apply to Free, Coin and Premium on managed and legacy tryouts',async()=>{
+ for(const managedFlag of [false,true]) {
+  const f=await fixture(pool,{campaignUrl:''},{managed:managedFlag});
+  await pool.query('UPDATE "TryOut" SET "solutionPrice"=1 WHERE id=$1',[f.tryout]);
+  await pool.query('SELECT lifecycle_row($1)',[f.tryout]);
+  await pool.query('UPDATE "TryoutLifecycle" SET "coinEnabled"=true,"premiumEnabled"=true WHERE "tryoutId"=$1',[f.tryout]);
+  for(const method of ['FREE','COIN','PREMIUM']) await assert.rejects(gate(f.tryout,f.user,method),/GROWTH_CLOSED/);
+  assert.equal((await pool.query('SELECT growth_user_state($1,$2) s',[f.tryout,f.user])).rows[0].s.registrationPhase,'NOT_OPEN');
+  await pool.query(`UPDATE "TryOut" SET "growthConfig"=jsonb_set("growthConfig",'{campaignUrl}','"https://www.instagram.com/p/NowLive/"'),"scheduledStart"=NOW() AT TIME ZONE 'UTC'+interval '1 hour' WHERE id=$1`,[f.tryout]);
+  for(const method of ['FREE','COIN','PREMIUM']) await assert.rejects(gate(f.tryout,f.user,method),/GROWTH_CLOSED/);
+  await pool.query(`UPDATE "TryOut" SET "scheduledStart"=NOW() AT TIME ZONE 'UTC'-interval '1 hour' WHERE id=$1`,[f.tryout]);
+  for(const method of ['FREE','COIN','PREMIUM']) await gate(f.tryout,f.user,method);
+  await pool.query(`UPDATE "TryOut" SET "scheduledEnd"=NOW() AT TIME ZONE 'UTC'-interval '1 second' WHERE id=$1`,[f.tryout]);
+  for(const method of ['FREE','COIN','PREMIUM']) await assert.rejects(gate(f.tryout,f.user,method),/berakhir/);
+ }
 });
 
-test('Free, Coin and Premium share the same opening; unavailable methods are rejected server-side',async()=>{
- const paid=await managed({},100);
- for(const method of ['FREE','COIN','PREMIUM']) await assert.rejects(gate(paid.tryout,paid.user,method),/GROWTH_CLOSED/);
- await confirm(paid.tryout);await open(paid.tryout);
- for(const method of ['FREE','COIN','PREMIUM']) await gate(paid.tryout,paid.user,method);
- const free=await managed();await confirm(free.tryout);await open(free.tryout);
- await gate(free.tryout,free.user,'FREE');
- for(const method of ['COIN','PREMIUM']) await assert.rejects(gate(free.tryout,free.user,method),/tidak tersedia/);
- // Disabling a method hides it everywhere.
- const cfg=(await state(paid.tryout));
- await pool.query('SELECT lifecycle_update($1,$2,$3::jsonb)',[paid.tryout,'admin-1',JSON.stringify({version:cfg.version,coinEnabled:false})]);
- await assert.rejects(gate(paid.tryout,paid.user,'COIN'),/tidak tersedia/);
- await gate(paid.tryout,paid.user,'PREMIUM');
- await pool.query('SELECT lifecycle_close_registration($1,$2)',[paid.tryout,'admin-1']);
- await assert.rejects(gate(paid.tryout,paid.user,'PREMIUM'),/GROWTH_CLOSED/);
+test('unavailable methods and an explicit admin closure remain enforced',async()=>{
+ const f=await managed({},1);
+ for(const method of ['FREE','COIN','PREMIUM']) await gate(f.tryout,f.user,method);
+ await pool.query('UPDATE "TryoutLifecycle" SET "coinEnabled"=false WHERE "tryoutId"=$1',[f.tryout]);
+ await assert.rejects(gate(f.tryout,f.user,'COIN'),/tidak tersedia/);
+ await pool.query('SELECT lifecycle_close_registration($1,$2)',[f.tryout,'admin-1']);
+ await assert.rejects(gate(f.tryout,f.user,'FREE'),/GROWTH_CLOSED/);
+ await open(f.tryout); // reopening clears the explicit closure; no campaign confirmation needed
+ await gate(f.tryout,f.user,'FREE');
 });
 
 test('already-registered participants keep access when registration closes',async()=>{

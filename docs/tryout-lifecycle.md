@@ -6,33 +6,28 @@ Applies to the Main DB (shared by `jitu-backend`, `jitu-frontend`, `team-backend
 
 | Phase | Behavior |
 |---|---|
-| Published | Tryout is in the public catalog (`isPublic` + `curation_status='PUBLISHED'`). Publication, registration, exam and results are independent. |
-| H-2 (default 08:00 WIB, two days before the exam start date) | Instagram campaign goes live. Admin confirms it manually, then explicitly opens registration. |
-| H-1 | Reminder and participant verification (manual queue). |
-| H-0 .. exam end | Exam period. |
-| H+1 (default 08:00 WIB, day after the exam end date) | Admin publishes results: final IRT scores, ranking snapshot, discussions per entitlement, prize winners and claim availability, all in one transaction. |
+| Published, before exam start or without an Instagram campaign URL | Public catalog remains visible. Cards say **Lihat Tryout**; details say **Periode Pendaftaran belum Dimulai**. Every registration method is blocked server-side. |
+| Exam start through exam end | Registration opens automatically when the tryout is public/published and a valid Instagram campaign URL exists. No campaign confirmation or Open button is required. An explicit admin closure and disabled registration methods still apply. |
+| Participant finishes before exam end | Only Benar, Salah and Kosong, including per-subtest counts. No IRT, ranking, question review or discussions. |
+| Exam period ended | Full results open automatically according to entitlement. New registration closes. |
+| Admin publishes prizes | Existing readiness checks, deterministic ranking snapshot, prize winners and claim availability remain transactional. Publication is independent from participant result access. |
 
-Defaults are computed from `TryOut.scheduledStart/scheduledEnd`; `registrationOpensAt`, `registrationClosesAt` and `resultReleaseAt` can be overridden in Team Dashboard.
-
-Registration opens only when **all** hold: tryout published; opening time reached; exam not ended; at least one method enabled; and, if Free Registration is enabled, a valid Instagram campaign URL **and** admin confirmation that the post is live; then an admin presses Open. Free, Coin and Premium share that single gate (`lifecycle_assert_registration_open`). Already-registered participants are never locked out when registration closes.
-
-Results are never provisional: for managed tryouts nothing (score, rank, leaderboard, discussions, prize claims) is available until `lifecycle_publish_results`. The ranking is deterministic (score desc, earlier finish, attempt id), excludes sandbox/banned users and attempts finished after the exam end, and is frozen in `TryoutFinalRanking`.
-
-### Backward compatibility
-
-The migration creates a `TryoutLifecycle` row with `managed=false` for every existing tryout: registration stays open until the exam ends and results release at `scheduledEnd` exactly as before. An administrator can switch a tryout to managed ("Aktifkan siklus terkelola", one way). Tryouts created after the migration are managed by default (registration closed until opened).
+All schedule instants use UTC storage and Asia/Jakarta presentation. The effective registration opening is `scheduledStart`; earlier H-2 defaults and `registrationOpensAt` overrides no longer open registration early. `registrationClosesAt` can still close it earlier. Removing a campaign URL blocks new registrations immediately; existing registered attempts retain access.
 
 ## Registration methods and entitlements
 
-| Method | Rules |
+| Participant access | After exam end |
 |---|---|
-| Free | Instagram checklist + username, manual verification (`PENDING_VERIFICATION` → `APPROVED`/`REJECTED`). No access until approved. Score, rank and leaderboard only. |
-| Coin | Existing atomic coin deduction (user row lock, one `UnlockedSolution`). Immediate registration. Discussions unlocked. |
-| Premium | Active `isPremium` entitlement, no deduction. Immediate registration. Discussions per existing premium rules. |
+| Free registration, positive solution price, no unlock or active Premium Pass | Benar/Salah/Kosong only, with a coin upgrade and Shop CTA. |
+| Coin registration or later solution purchase | Full results, IRT, ranking and discussions. |
+| Active Premium Pass | Included full results according to the existing premium rules. |
+| Solution price zero or fully-free configuration | Full results for both free and premium participants. |
 
-`TryoutRegistration` stores the original method (never rewritten); `TryoutRegistrationEvent` keeps entitlement history (e.g. a Free participant who later unlocks discussions). Fully free tryouts (`solutionPrice = 0` or the `fullyFree` flag) give every registered participant the discussions. Discussion access is enforced server-side in `getSubtestQuestions` / `lifecycle_discussion_access`.
+Free registration still uses the configurable Instagram checklist and username with manual approval when enabled. No contact details or community membership are required. Community invitations remain optional.
 
-Free Registration v2 requires only follow/like+tag/story checklist items (each configurable per tryout in `growthConfig.items`) and the Instagram username. WhatsApp/email/school and community membership are no longer collected or required; old `contactDetails` snapshots are preserved untouched. The community invitation URL is per tryout (`TryoutLifecycle.communityUrl`), falling back to the shared default (`TryoutGrowthSettings`).
+A participant who registered free can buy coins in Shop, return to the original tryout and explicitly confirm the displayed solution price. `lifecycle_unlock_solution` locks the user and price, checks registration and the confirmed price, deducts coins, creates one unlock and records one entitlement event in a single transaction. Concurrent retries cannot charge twice. The original `TryoutRegistration.method` remains FREE; `TryoutRegistrationEvent` records the later entitlement. Registration closure does not block this purchase. Fully-free and active-premium access never deduct coins.
+
+Cards/details use shared access queries in both adapters. Scores also respect the same gate in dashboard statistics, history, profile, exam finish responses, leaderboard and results-state. Counts remain visible independently of the full-result entitlement.
 
 ## Prizes
 
@@ -60,9 +55,12 @@ Apply in order, before deploying the new applications:
 
 1. `20261129000100_tryout_lifecycle` – tables, event vocabulary, lifecycle/prize/notification functions, backfill (all existing tryouts `managed=false`; registration methods inferred from existing attempts/unlocks), RLS and privilege revokes.
 2. `20261129000200_free_registration_v2` – Free Registration v2 functions, per-tryout community fallback.
+3. `20261129000300_campaign_result_access` - automatic campaign/schedule registration, period-end result release, entitlements and atomic upgrades.
 
 The deployed database has no Prisma migration baseline: apply these as reviewed SQL (`psql -f` / Supabase SQL editor), never `prisma migrate reset/deploy`. Both are additive; rolling back means redeploying the previous applications and leaving the tables unused (old functions are replaced, so restore them from `20261128000700` if a full revert is needed).
 
 ## Tests
 
-`npm run test:growth` in `jitu-backend` (needs localhost PostgreSQL via `GROWTH_TEST_DATABASE_URL`): registration gate, method synchronization, H-2/H+1 defaults, deterministic ranking, prize claims, business-day deadlines, payout confirmation/failure, notifications, privileges. `npm run test:lifecycle` in `team-backend`: authorization, identity, ordering, DTO validation. `node --test tests/growth-ui.test.cjs tests/prize-ui.test.cjs` in `jitu-frontend`.
+`npm run test:growth` in `jitu-backend` (needs localhost PostgreSQL via `GROWTH_TEST_DATABASE_URL`): registration gate, method synchronization, exam-start defaults and period-end access, deterministic ranking, prize claims, business-day deadlines, payout confirmation/failure, notifications, privileges. `npm run test:lifecycle` in `team-backend`: authorization, identity, ordering, DTO validation. `node --test tests/growth-ui.test.cjs tests/prize-ui.test.cjs` in `jitu-frontend`.
+
+Apply `20261129000300_campaign_result_access/migration.sql` to Main DB before deploying these application changes. Existing deployments use reviewed SQL (no Prisma baseline); this migration is transactional and replaces shared functions without resetting data. Both student repositories must deploy together.

@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Headers,
@@ -7,6 +8,7 @@ import {
   UseGuards,
   Post,
 } from '@nestjs/common';
+import { UnlockSolutionDto } from './dto/growth-registration.dto';
 import { TryoutService } from './tryout.service';
 import {
   TryOutCardDto,
@@ -82,8 +84,9 @@ export class TryoutController {
   async unlockTryoutSolution(
     @Param('id') id: string,
     @Session() session: UserSession,
+    @Body() body: UnlockSolutionDto,
   ) {
-    return this.tryoutService.unlockSolution(session.user.id, id);
+    return this.tryoutService.unlockSolution(session.user.id, id, body.expectedSolutionPrice);
   }
 
 }

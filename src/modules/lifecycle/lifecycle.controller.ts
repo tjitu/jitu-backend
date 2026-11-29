@@ -24,8 +24,8 @@ export class LifecycleController {
         'registrationMethod', (SELECT method FROM "TryoutRegistration" WHERE "tryoutId"=${id} AND "userId"=${userId}),
         'discussionAccess', lifecycle_discussion_access(${id}, ${userId}),
         'me', (SELECT jsonb_build_object('rank', r.rank, 'score', r.score, 'total', (SELECT count(*) FROM lifecycle_ranking(${id})))
-               FROM lifecycle_ranking(${id}) r WHERE r.user_id=${userId}),
-        'prize', prize_claim_state(${id}, ${userId})) AS state`);
+               FROM lifecycle_ranking(${id}) r WHERE r.user_id=${userId} AND lifecycle_discussion_access(${id},${userId})),
+        'prize', CASE WHEN lifecycle_discussion_access(${id},${userId}) THEN prize_claim_state(${id}, ${userId}) ELSE NULL END) AS state`);
     const state = rows[0].state as { lifecycle?: Record<string, unknown> };
     // Administrative lifecycle details are not for participants.
     const lc = state.lifecycle ?? {};

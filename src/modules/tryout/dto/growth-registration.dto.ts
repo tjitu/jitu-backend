@@ -17,6 +17,9 @@ export class GrowthSubmissionDto {
   @IsInt() @Min(1) @IsOptional() communityVersion?: number;
   @IsInt() @Min(1) @IsOptional() version?: number;
 }
+export class UnlockSolutionDto {
+  @IsInt() @Min(0) @IsOptional() expectedSolutionPrice?: number;
+}
 export class RegisterTryoutDto {
   @IsIn(['FREE', 'PREMIUM']) @IsOptional() mode?: 'FREE' | 'PREMIUM';
   @IsInt() @Min(0) @IsOptional() expectedSolutionPrice?: number;

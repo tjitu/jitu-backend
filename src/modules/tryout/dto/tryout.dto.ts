@@ -10,6 +10,7 @@ export class TryOutCardDto {
   isPublic?: boolean;
   isSpecial?: boolean;
   isRegistered?: boolean;
+  registrationOpen?: boolean;
   curationStatus?: string;
   isSandboxPreview?: boolean;
   scheduledStart?: string | null;
@@ -38,6 +39,7 @@ export class TryoutDetailDto {
   startDate: string;
   endDate: string;
   isRegistered: boolean;
+  registrationOpen?: boolean;
   isFree: boolean;
   isSpecial?: boolean;
   tokenCost?: number;

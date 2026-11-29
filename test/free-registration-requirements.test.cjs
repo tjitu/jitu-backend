@@ -25,13 +25,10 @@ test('community membership is optional and never required for submission or appr
  assert.equal(approved.status,'APPROVED');
 });
 
-test('missing campaign URL only requires following the account',async()=>{
+test('missing campaign URL keeps free registration closed even with the follow checklist',async()=>{
  const f=await fixture(pool,{campaignUrl:''});
- const state=await submit(pool,f,{...f.input,checklist:{follow:true}});
- assert.equal(state.config.items.likeTag.enabled,false);assert.equal(state.config.items.story.enabled,false);
- assert.equal(state.config.mentionRequired,false);
- const approved=await review(pool,f,state.verification.id,state.verification.version,'APPROVE',{checklist:{follow:true}});
- assert.equal(approved.status,'APPROVED');
+ await assert.rejects(submit(pool,f,{...f.input,checklist:{follow:true}}),/GROWTH_CLOSED/);
+ assert.equal((await pool.query('SELECT count(*)::int n FROM "TryOutAttempt" WHERE "userId"=$1',[f.user])).rows[0].n,0);
 });
 
 test('checklist requirements are configurable per tryout',async()=>{

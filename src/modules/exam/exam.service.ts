@@ -631,7 +631,7 @@ export class ExamService implements OnModuleInit, OnModuleDestroy {
     }
     const isSandbox = (await getSandboxUserIdSet(this.prisma)).has(userId);
     if (attempt.status === 'FINISHED') {
-      return this.getFinishedExamResult(attemptId, isSandbox || (await isTryoutResultsAvailable(this.prisma, { id: attempt.tryOutId, scheduledEnd: attempt.tryOut?.scheduledEnd })));
+      return this.getFinishedExamResult(attemptId, isSandbox || (await isTryoutResultsAvailable(this.prisma, { id: attempt.tryOutId, scheduledEnd: attempt.tryOut?.scheduledEnd }, userId)));
     }
     if (attempt.status !== 'IN_PROGRESS') {
       throw new BadRequestException('Attempt tidak aktif atau sudah selesai.');
@@ -666,7 +666,7 @@ export class ExamService implements OnModuleInit, OnModuleDestroy {
     // 3. Calculate 3PL EAP IRT scores (per subtest and composite overall score) & persist
     await this.irtService.calculateAndSaveAttemptScore(attemptId, userId);
 
-    return this.getFinishedExamResult(attemptId, isSandbox || (await isTryoutResultsAvailable(this.prisma, { id: attempt.tryOutId, scheduledEnd: attempt.tryOut?.scheduledEnd })));
+    return this.getFinishedExamResult(attemptId, isSandbox || (await isTryoutResultsAvailable(this.prisma, { id: attempt.tryOutId, scheduledEnd: attempt.tryOut?.scheduledEnd }, userId)));
   }
 
   private async getFinishedExamResult(attemptId: string, released: boolean) {

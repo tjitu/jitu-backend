@@ -1,3 +1,4 @@
+import { loadTryoutAccess } from './tryout-access';
 import { loadReviewSolutions } from './review-solutions';
 import { assertGrowthAccess, growthQuery, submitGrowthRegistration, type TryoutRegistrationResult } from './growth-registration';
 import { Prisma } from '../../../generated/prisma/client';
@@ -253,66 +254,9 @@ export class TryoutService {
   /**
    * Logic: Unlock Pembahasan menggunakan Token
    */
-  async unlockSolution(userId: string, tryoutId: string) {
-    const tryout = await this.prisma.tryOut.findUnique({
-      where: { id: tryoutId },
-      select: { solutionPrice: true, title: true },
-    });
-
-    if (!tryout) throw new NotFoundException('Tryout tidak ditemukan');
-
-    // 1. Cek apakah sudah di-unlock
-    const existingUnlock = await this.prisma.unlockedSolution.findFirst({
-      where: { userId, tryOutId: tryoutId },
-    });
-    if (existingUnlock) return { message: 'Pembahasan sudah terbuka' };
-
-    // 2. Cek saldo & status premium user
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { tokenBalance: true, isPremium: true, premiumExpiresAt: true },
-    });
-
-    const isUserPremium = isUserPremiumActive(user);
-
-    // Premium Pass user gets solutions unlocked without spending coins
-    if (isUserPremium) {
-      return await this.prisma.unlockedSolution.create({
-        data: { userId, tryOutId: tryoutId },
-      });
-    }
-
-    if (!user || user.tokenBalance < tryout.solutionPrice) {
-      throw new BadRequestException('Saldo Token tidak mencukupi');
-    }
-
-    // 3. Transaksi (Potong Saldo & Unlock secara atomik)
-    return await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.user.updateMany({
-        where: {
-          id: userId,
-          tokenBalance: { gte: tryout.solutionPrice },
-        },
-        data: { tokenBalance: { decrement: tryout.solutionPrice } },
-      });
-
-      if (updated.count === 0) {
-        throw new BadRequestException('Saldo Token tidak mencukupi');
-      }
-
-      await tx.tokenTransaction.create({
-        data: {
-          userId,
-          amount: -tryout.solutionPrice,
-          type: 'PURCHASE_SOLUTION',
-          referenceId: tryoutId,
-        },
-      });
-
-      return await tx.unlockedSolution.create({
-        data: { userId, tryOutId: tryoutId },
-      });
-    });
+  async unlockSolution(userId: string, tryoutId: string, expectedPrice?: number) {
+    return (await growthQuery<{ result: Record<string, unknown> }>(this.prisma, Prisma.sql`
+      SELECT lifecycle_unlock_solution(${tryoutId},${userId},${expectedPrice ?? null}::integer) AS result`))[0].result;
   }
 
   async getTryouts(
@@ -360,6 +304,7 @@ export class TryoutService {
       return false;
     });
 
+    const access = await loadTryoutAccess(this.prisma, visibleTryouts.map(t => t.id), userId);
     const result = visibleTryouts.map((t) => {
       const curationStatus = curationMap.get(t.id) ?? 'DRAFT';
       const isRegistered = t.attempts ? t.attempts.length > 0 : false;
@@ -377,6 +322,7 @@ export class TryoutService {
         isPublic: t.isPublic,
         isSpecial: Boolean(t.isSpecial),
         isRegistered: isRegistered,
+        registrationOpen: access.get(t.id)?.registrationOpen ?? false,
         curationStatus,
         isSandboxPreview: curationStatus !== 'PUBLISHED',
         scheduledStart: t.scheduledStart?.toISOString() ?? null,
@@ -597,17 +543,17 @@ export class TryoutService {
         })
       : null;
     const isUserPremium = isUserPremiumActive(user);
+    const access = (await loadTryoutAccess(this.prisma, [id], userId)).get(id);
     const hasResultAccess =
-      tryout.solutionPrice === 0 ||
+      access?.fullyFree || tryout.solutionPrice === 0 ||
       isUserPremium ||
       (tryout.unlockedSolutions?.length ?? 0) > 0;
 
     const resultsAvailable = (await isTryoutResultsAvailable(this.prisma, { id: tryout.id, scheduledEnd: tryout.scheduledEnd })) || Boolean(userId && latestFinishedAttemptId && sandboxUserIds.has(userId));
-    const showAnswerCounts = hasResultAccess || !resultsAvailable;
     const dto = this.mapTryoutToDto(
       tryout,
       answeredQuestionIds,
-      showAnswerCounts ? userAnswersMap : undefined,
+      userAnswersMap,
       hasResultAccess && resultsAvailable ? subtestScoresMap : undefined,
     );
     if (isUserPremium) {
@@ -626,9 +572,11 @@ export class TryoutService {
       resumeUrl,
       latestScore: hasResultAccess && resultsAvailable ? latestScore : null,
       resultsAvailable,
-      correctCount: showAnswerCounts ? correctCount : 0,
-      wrongCount: showAnswerCounts ? wrongCount : 0,
-      emptyCount: hasResultAccess ? emptyCount : 0,
+      correctCount: correctCount,
+      wrongCount: wrongCount,
+      emptyCount,
+      registrationOpen: access?.registrationOpen ?? false,
+      isFree: access?.fullyFree ?? dto.isFree,
       curationStatus,
       questionsReleased,
       breakSeconds,
@@ -653,10 +601,13 @@ export class TryoutService {
       throw new ForbiddenException('Leaderboard is not available for this tryout.');
     }
 
-    // Final IRT scores and rankings are released together (H+1) for every registration method.
+    // The period must end and the participant must have full-result access.
     if (!(await isTryoutResultsAvailable(this.prisma, { id: tryoutId, scheduledEnd: tryout.scheduledEnd }))) {
       throw new ForbiddenException('Skor IRT dan peringkat tersedia setelah hasil dirilis.');
     }
+
+    const access = (await loadTryoutAccess(this.prisma, [tryoutId], userId)).get(tryoutId);
+    if (!access?.hasResultAccess) throw new ForbiddenException('Buka hasil dengan coin untuk melihat skor IRT dan peringkat.');
 
     // Deterministic ranking (score desc, earlier finish, attempt id) from the finalized snapshot.
     const rows = await this.prisma.$queryRaw<
@@ -870,6 +821,9 @@ export class TryoutService {
       }
     }
 
+    if (isReviewMode && !showSolution) {
+      throw new ForbiddenException('Buka pembahasan dengan coin untuk mengakses review tryout ini.');
+    }
     const readyIds = !canSandbox
       ? await getReadyQuestionIdSet(this.prisma, tryOutId)
       : null;

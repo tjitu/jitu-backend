@@ -3,6 +3,7 @@ import { HistoryService } from './history.service';
 import { PrismaService } from '../../prisma.service';
 
 const prismaMock = {
+  $queryRaw: jest.fn().mockResolvedValue([{ id: 'to-1', available: true }]),
   tryOutAttempt: {
     findMany: jest.fn(),
   },

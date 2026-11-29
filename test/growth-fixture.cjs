@@ -33,7 +33,7 @@ async function fixture(pool,overrides={},options={}) {
  config.enabled=true;config.campaignUrl='https://www.instagram.com/p/TestCampaign/';Object.assign(config,overrides);
  await pool.query('INSERT INTO "user" (id,name,email) VALUES ($1,$2,$3)',[user,'Test participant',user+'@test.invalid']);
  await pool.query(`INSERT INTO "TryOut" (id,title,"scheduledStart","scheduledEnd","growthConfig","growthVersion")
-  VALUES ($1,'Test tryout',(NOW() AT TIME ZONE 'UTC')+interval '1 hour',(NOW() AT TIME ZONE 'UTC')+interval '1 day',growth_validate_config($2::jsonb),1)`,[tryout,JSON.stringify(config)]);
+  VALUES ($1,'Test tryout',(NOW() AT TIME ZONE 'UTC')-interval '1 hour',(NOW() AT TIME ZONE 'UTC')+interval '1 day',growth_validate_config($2::jsonb),1)`,[tryout,JSON.stringify(config)]);
  // Legacy-style lifecycle (open registration) unless a test opts into the managed lifecycle.
  if(!options.managed) await pool.query('INSERT INTO "TryoutLifecycle"("tryoutId",managed,"registrationState") VALUES ($1,false,$2) ON CONFLICT ("tryoutId") DO NOTHING',[tryout,'OPEN']);
  return {user,tryout,config,input:{instagramUsername:'@Test.User',checklist:{follow:true,likeTag:true,story:true},configVersion:1,requestKey:randomUUID(),sessionId:randomUUID()}};

@@ -1,3 +1,4 @@
+import { visibleResultTryoutIds } from '../tryout/tryout-access';
 import { loadResultsAvailability } from '../../common/utils/tryout-results.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma.service';
@@ -31,11 +32,12 @@ export class ProfileService {
       include: { tryOut: { select: { title: true, batch: true, scheduledEnd: true } } },
     });
 
-    const released = await loadResultsAvailability(this.prisma, recentAttempts.map((a) => ({ id: a.tryOutId, scheduledEnd: a.tryOut.scheduledEnd })));
+    const released = await loadResultsAvailability(this.prisma, recentAttempts.map((a) => ({ id: a.tryOutId, scheduledEnd: a.tryOut.scheduledEnd })), userId);
 
     // 2. Hitung statistik global (hanya yang FINISHED)
+    const visibleIds = await visibleResultTryoutIds(this.prisma, userId);
     const stats = await this.prisma.tryOutAttempt.aggregate({
-      where: { userId, status: 'FINISHED', tryOut: { scheduledEnd: { lte: new Date() } } },
+      where: { userId, status: 'FINISHED', tryOutId: { in: visibleIds } },
       _avg: { totalScore: true },
     });
 
