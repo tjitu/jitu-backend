@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const assert=require('node:assert/strict');
-async function createGrowthDatabase() {
+async function createGrowthDatabase(options={}) {
  const url=new URL(process.env.GROWTH_TEST_DATABASE_URL||'postgresql://postgres@127.0.0.1:5432/postgres');
  assert.ok(['127.0.0.1','localhost','[::1]'].includes(url.hostname),'Growth tests require localhost PostgreSQL');
  const admin=new Pool({connectionString:url.toString()}),name='jitu_growth_test_'+randomUUID().replaceAll('-','');
@@ -21,7 +21,7 @@ async function createGrowthDatabase() {
    CREATE TABLE "TokenTransaction" (id text PRIMARY KEY,"userId" text,amount integer,type text,"referenceId" text,"createdAt" timestamp);
    INSERT INTO "TryOut" (id,title) VALUES ('legacy','Legacy tryout');`);
   const migrations=path.resolve(__dirname,'../prisma/migrations');
-  for(const dir of (await fs.readdir(migrations)).filter(x=>/^202611(28|29|30)/.test(x)).sort()) {
+  for(const dir of (await fs.readdir(migrations)).filter(x=>/^202611(28|29|30)/.test(x)&&(!options.through||x<=options.through)).sort()) {
    await pool.query(await fs.readFile(path.join(migrations,dir,'migration.sql'),'utf8'));
   }
   return {pool,url:url.toString(),cleanup};
@@ -36,11 +36,11 @@ async function fixture(pool,overrides={},options={}) {
   VALUES ($1,'Test tryout',(NOW() AT TIME ZONE 'UTC')-interval '1 hour',(NOW() AT TIME ZONE 'UTC')+interval '1 day',growth_validate_config($2::jsonb),1)`,[tryout,JSON.stringify(config)]);
  // Legacy-style lifecycle (open registration) unless a test opts into the managed lifecycle.
  if(!options.managed) await pool.query('INSERT INTO "TryoutLifecycle"("tryoutId",managed,"registrationState") VALUES ($1,false,$2) ON CONFLICT ("tryoutId") DO NOTHING',[tryout,'OPEN']);
- return {user,tryout,config,input:{instagramUsername:'@Test.User',checklist:{follow:true,likeTag:true,story:true},configVersion:1,requestKey:randomUUID(),sessionId:randomUUID()}};
+ return {user,tryout,config,input:{instagramUsername:'@Test.User',checklist:{follow:true,likeTag:true,repost:true},configVersion:1,requestKey:randomUUID(),sessionId:randomUUID()}};
 }
 async function submit(pool,f,input=f.input) {return (await pool.query('SELECT growth_submit($1,$2,$3::jsonb) AS s',[f.tryout,f.user,JSON.stringify(input)])).rows[0].s;}
 async function review(pool,f,id,version,action,extra={}) {
  return (await pool.query('SELECT growth_review($1,$2,$3,$4::jsonb) AS s',[f.tryout,id,'test-admin',JSON.stringify({version,action,...extra})])).rows[0].s;
 }
-const confirmed={follow:true,like:true,tag:true,story:true,mention:true};
+const confirmed={follow:true,like:true,tag:true,repost:true};
 module.exports={createGrowthDatabase,fixture,submit,review,confirmed};

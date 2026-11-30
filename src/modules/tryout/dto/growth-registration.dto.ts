@@ -30,6 +30,6 @@ export class GrowthClientEventDto {
     'social_engagement_modal_abandoned','community_invitation_clicked','community_invitation_viewed']) event!: string;
   @IsUUID('4') eventId!: string;
   @IsUUID('4') sessionId!: string;
-  @IsIn(['follow','likeTag','story','community']) @IsOptional() link?: string;
+  @IsIn(['follow','likeTag','repost','story','community']) @IsOptional() link?: string;
   @IsIn(['FREE','COIN','PREMIUM','PAID']) @IsOptional() method?: string;
 }

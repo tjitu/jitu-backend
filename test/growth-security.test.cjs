@@ -15,7 +15,7 @@ test('invalid URLs, prize counts and stale config versions are rejected',async()
  await assert.rejects(submit(pool,f,{...f.input,configVersion:0}),/GROWTH_CONFLICT/);
 });
 test('disabled requirements do not block registration or admin verification',async()=>{
- const f=await fixture(pool);f.config.items.story={enabled:false,required:false};f.config.mentionRequired=false;
+ const f=await fixture(pool);f.config.items.repost={enabled:false,required:false};f.config.mentionRequired=false;
  await pool.query('UPDATE "TryOut" SET "growthConfig"=$2::jsonb WHERE id=$1',[f.tryout,JSON.stringify(f.config)]);
  const state=await submit(pool,f,{...f.input,checklist:{follow:true,likeTag:true}});
  const row=(await pool.query('SELECT growth_review($1,$2,$3,$4::jsonb) AS s',[f.tryout,state.verification.id,'admin',

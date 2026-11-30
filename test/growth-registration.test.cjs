@@ -8,7 +8,7 @@ after(async()=>{await db?.cleanup();});
 test('free registration requirements apply by default while existing attempts are grandfathered',async()=>{
  const f=await fixture(pool,{enabled:false});assert.equal((await submit(pool,f)).verification.status,'PENDING_VERIFICATION');
  const legacy=(await pool.query('SELECT "growthConfig","growthVersion" FROM "TryOut" WHERE id=$1',['legacy'])).rows[0];
- assert.equal(legacy.growthConfig.enabled,true);assert.equal(legacy.growthVersion,1);
+ assert.equal(legacy.growthConfig.enabled,true);assert.ok(legacy.growthVersion>=1);
  const registered=await fixture(pool);
  await pool.query('INSERT INTO "TryOutAttempt" (id,"userId",try_out_id,status) VALUES ($1,$2,$3,$4)',[randomUUID(),registered.user,registered.tryout,'NOT_STARTED']);
  assert.equal(await submit(pool,registered),null);
@@ -85,13 +85,13 @@ test('checklist-only registration admits users without claiming manual Instagram
  const metadata=(await pool.query('SELECT metadata FROM "TryoutGrowthEvent" WHERE "tryoutId"=$1 AND event=$2',[f.tryout,'registration_approved'])).rows[0].metadata;
  assert.equal(metadata.engagementVerified,false);assert.equal(metadata.method,'CHECKLIST');
 });
-test('pending requirements are snapshotted and Story expiry never automatically rejects',async()=>{
+test('pending requirements are snapshotted and never expire automatically',async()=>{
  const f=await fixture(pool),v=(await submit(pool,f)).verification;
  await pool.query(`UPDATE "TryoutRegistrationVerification" SET "submittedAt"=NOW()-interval '30 hours' WHERE id=$1`,[v.id]);
- const next=structuredClone(f.config);next.items.story={enabled:false,required:false};
+ const next=structuredClone(f.config);next.items.repost={enabled:false,required:false};
  await pool.query('UPDATE "TryOut" SET "growthConfig"=growth_validate_config($2::jsonb),"growthVersion"=2 WHERE id=$1',[f.tryout,JSON.stringify(next)]);
  const state=(await pool.query('SELECT growth_user_state($1,$2) AS s',[f.tryout,f.user])).rows[0].s;
- assert.equal(state.verification.status,'PENDING_VERIFICATION');assert.equal(state.config.items.story.required,true);
+ assert.equal(state.verification.status,'PENDING_VERIFICATION');assert.equal(state.config.items.repost.required,true);
  await assert.rejects(review(pool,f,v.id,v.version,'APPROVE',{checklist:{follow:true,like:true,tag:true}}),/Konfirmasi seluruh/);
  assert.equal((await review(pool,f,v.id,v.version,'APPROVE',{checklist:confirmed})).status,'APPROVED');
 });

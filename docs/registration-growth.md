@@ -1,5 +1,14 @@
 # Free registration & growth
 
+## Current campaign requirement
+
+?Like dan repost campaign? replaces Instagram Story sharing and mention. Follow and the configured Like/tag task remain available. Participant `checklist.repost` attests to both liking and reposting the campaign. Administrators independently confirm Like and Repost; a Like check is required if either enabled task requires it, and is shown once. The mention control, requirement and rejection option are retired.
+
+The shared config uses `items.repost`; disabled legacy `items.story` and `mentionRequired=false` are retained only for older clients. They never grant repost eligibility. Existing pending Story attestations/checks are not converted into evidence: the transition clears the changed action, increments revisions and archives the original state. Approved participants retain their access and original history. Existing per-tryout enabled/required choices carry over to the replacement action.
+
+Apply Main DB `20261130000200_campaign_repost_config`, `20261130000300_campaign_repost_rules`, then `20261130000400_campaign_repost_transition` in **one PostgreSQL transaction**, before deploying the applications. These replace shared functions and normalize private configuration; use reviewed SQL on the current unbaselined database, not Prisma reset/deploy. `jitu-backend/test/campaign-repost.test.cjs` covers the old-to-new transition and independent verification; student and Team growth tests cover the visible controls and registration flow.
+
+
 > **Superseded in part (29 Nov 2026).** Free Registration v2 replaced the WhatsApp/email/school step and the mandatory community requirement. See `tryout-lifecycle.md`. Migrations `20261128000500`-`20261128000700` remain applied and immutable; `20261129000200_free_registration_v2` replaces their functions.
 
 Free registration now needs only the Instagram checklist (follow, like & tag 3 friends, share Story & mention, each configurable per tryout) and the Instagram username, followed by manual administrator verification. With no campaign URL only following @jituptn can be requested (and registration cannot be opened for Free). Community membership is optional, never required for submission, approval or access; the invitation link is configured per tryout and falls back to the shared default. Registration opens only through the tryout lifecycle gate.

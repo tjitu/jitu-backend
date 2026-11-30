@@ -11,7 +11,7 @@ test('free registration needs only the Instagram checklist and username (no cont
  const state=await submit(pool,f,{...f.input,participantDetails:undefined});
  assert.equal(state.verification.status,'PENDING_VERIFICATION');
  assert.equal(state.verification.instagramUsername,'test.user');
- assert.deepEqual(Object.keys(state.verification.submittedChecklist).sort(),['follow','likeTag','story']);
+ assert.deepEqual(Object.keys(state.verification.submittedChecklist).sort(),['follow','likeTag','repost']);
  const row=(await pool.query('SELECT "contactDetails" FROM "TryoutRegistrationVerification" WHERE id=$1',[state.verification.id])).rows[0];
  assert.deepEqual(row.contactDetails,{});
  assert.equal((await pool.query('SELECT "phoneNumber",school FROM "user" WHERE id=$1',[f.user])).rows[0].school,null);
@@ -19,7 +19,7 @@ test('free registration needs only the Instagram checklist and username (no cont
 
 test('community membership is optional and never required for submission or approval',async()=>{
  const f=await fixture(pool);
- const state=await submit(pool,f,{...f.input,checklist:{follow:true,likeTag:true,story:true,community:false}});
+ const state=await submit(pool,f,{...f.input,checklist:{follow:true,likeTag:true,repost:true,community:false}});
  assert.equal(state.config.items.community,undefined);
  const approved=await review(pool,f,state.verification.id,state.verification.version,'APPROVE',{checklist:confirmed});
  assert.equal(approved.status,'APPROVED');
@@ -32,7 +32,7 @@ test('missing campaign URL keeps free registration closed even with the follow c
 });
 
 test('checklist requirements are configurable per tryout',async()=>{
- const f=await fixture(pool,{items:{follow:{enabled:true,required:true},likeTag:{enabled:true,required:false},story:{enabled:false,required:false}}});
+ const f=await fixture(pool,{items:{follow:{enabled:true,required:true},likeTag:{enabled:true,required:false},repost:{enabled:false,required:false}}});
  const state=await submit(pool,f,{...f.input,checklist:{follow:true}});
  assert.equal(state.verification.status,'PENDING_VERIFICATION');
  const strict=await fixture(pool);

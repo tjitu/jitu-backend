@@ -84,7 +84,7 @@ test('free approval registers the participant as FREE and notifies once',async()
  const f=await managed({manualVerification:true});await confirm(f.tryout);await open(f.tryout);
  const s=await submit(pool,f);
  const id=s.verification.id;
- await pool.query('SELECT growth_review($1,$2,$3,$4::jsonb)',[f.tryout,id,'admin-1',JSON.stringify({action:'APPROVE',version:s.verification.version,checklist:{follow:true,like:true,tag:true,story:true,mention:true}})]);
+ await pool.query('SELECT growth_review($1,$2,$3,$4::jsonb)',[f.tryout,id,'admin-1',JSON.stringify({action:'APPROVE',version:s.verification.version,checklist:{follow:true,like:true,tag:true,repost:true,mention:true}})]);
  assert.equal((await pool.query('SELECT method FROM "TryoutRegistration" WHERE "tryoutId"=$1 AND "userId"=$2',[f.tryout,f.user])).rows[0].method,'FREE');
  const notes=(await pool.query(`SELECT title,message,href FROM "UserNotification" WHERE "userId"=$1`,[f.user])).rows;
  assert.equal(notes.length,1);assert.equal(notes[0].title,'Pendaftaran Disetujui');
