@@ -117,6 +117,7 @@ export class ProfileService {
       pendingPayment: paymentData,
       attempts: recentAttempts.map((attempt) => ({
         id: attempt.id,
+        tryoutId: attempt.tryOutId,
         title: attempt.tryOut.title,
         date: attempt.startedAt,
         score: attempt.status === 'FINISHED' && released.get(attempt.tryOutId) ? attempt.totalScore : null,
