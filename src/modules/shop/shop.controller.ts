@@ -14,6 +14,7 @@ import { AuthGuard } from '../../guards/auth.guard';
 import { Session } from '../../decorators/session.decorator';
 import type { UserSession } from '../../decorators/session.decorator'; // Gunakan import type!
 import { ShopService } from './shop.service';
+import { ShopPackageGuard } from './guards/shop-package.guard';
 import type {
   CreateEWalletPaymentDto,
   MidtransNotificationDto,
@@ -35,7 +36,8 @@ export class ShopController {
   @Get('packages')
   @UseGuards(AuthGuard)
   async getPackages() {
-    return this.shopService.getPackages();
+    const packages = await this.shopService.getPackages();
+    return packages.filter((pkg) => !/pass/i.test(pkg.name));
   }
 
   /**
@@ -63,7 +65,7 @@ export class ShopController {
   }
 
   @Post('voucher/validate')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ShopPackageGuard)
   async validateVoucher(
     @Session() session: UserSession,
     @Body() body: { code: string; packageId: string },
@@ -79,7 +81,7 @@ export class ShopController {
   }
 
   @Post('create/:packageId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ShopPackageGuard)
   async createTransaction(
     @Session() session: UserSession,
     @Param('packageId') packageId: string,
@@ -130,7 +132,7 @@ export class ShopController {
    * Create E-Wallet payment (GoPay/QRIS)
    */
   @Post('ewallet/create/:packageId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, ShopPackageGuard)
   async createEWalletPayment(
     @Session() session: UserSession,
     @Param('packageId') packageId: string,
